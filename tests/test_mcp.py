@@ -18,6 +18,8 @@ from seedagent.tools import mcp_bridge
 from tests.conftest import ScriptedUI
 
 SERVER_SCRIPT = Path(__file__).parent / "fixtures" / "mcp_test_server.py"
+DYING_SERVER_SCRIPT = Path(__file__).parent / "fixtures" / "mcp_dying_server.py"
+HANGING_SERVER_SCRIPT = Path(__file__).parent / "fixtures" / "mcp_hanging_server.py"
 CALC_CONFIG = {"calc": {"command": sys.executable, "args": [str(SERVER_SCRIPT)]}}
 
 
@@ -140,3 +142,36 @@ def test_connecting_again_is_a_no_op_and_an_unreachable_server_is_reported_not_r
     assert again == []
     failed = mcp_bridge.connect_configured_servers({"broken": {"command": "no-such-program-xyz"}})
     assert failed == ["broken"]
+
+
+def test_a_server_that_never_responds_times_out_without_hanging(monkeypatch):
+    """A server that starts but never speaks the MCP protocol (mcp-server-git given a bad
+    --repository can behave this way before it gives up) must be reported as failed, not hang the
+    connect call forever."""
+    monkeypatch.setattr(mcp_bridge, "CONNECT_TIMEOUT_SECONDS", 0.3)
+    failed = mcp_bridge.connect_configured_servers(
+        {"hanging": {"command": sys.executable, "args": [str(HANGING_SERVER_SCRIPT)]}}
+    )
+    assert failed == ["hanging"]
+    assert "hanging" not in mcp_bridge._connected
+    assert "hanging" not in mcp_bridge._tasks
+
+
+def test_a_server_that_dies_at_startup_is_reported_and_others_still_connect():
+    """A server whose process exits before completing the MCP handshake (the Windows/mcp-server-git
+    crash this fix targets: "Connection closed" followed by a cancel-scope RuntimeError during
+    cleanup) must be reported, not raised, and must not stop a sibling server in the same batch from
+    connecting. This is the module's last test: close_all() here also closes the module's "calc"."""
+    configs = {
+        "dying": {"command": sys.executable, "args": [str(DYING_SERVER_SCRIPT)]},
+        "calc2": {"command": sys.executable, "args": [str(SERVER_SCRIPT)]},
+    }
+    failed = mcp_bridge.connect_configured_servers(configs)
+    assert failed == ["dying"]
+    assert "dying" not in mcp_bridge._connected
+    assert "calc2" in mcp_bridge._connected
+    assert "mcp__calc2__add" in TOOL_HANDLERS
+
+    mcp_bridge.close_all()  # must finish cleanly, with no cancel-scope error from either server
+    assert mcp_bridge._connected == set()
+    assert mcp_bridge._tasks == {}

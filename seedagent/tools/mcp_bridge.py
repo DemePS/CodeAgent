@@ -24,6 +24,11 @@ from . import register_tool
 
 CALL_TIMEOUT_SECONDS = 120
 CONNECT_TIMEOUT_SECONDS = 30
+# Extra slack given to the _run() calls that start or stop a server's task, on top of
+# CONNECT_TIMEOUT_SECONDS: on a timeout, that task still has to be cancelled and awaited (so it can
+# close its own connection -- see _start_server), and that teardown must have time to finish before
+# the _run() call itself gives up.
+_SHUTDOWN_GRACE_SECONDS = 10
 
 _loop: asyncio.AbstractEventLoop | None = None
 _loop_lock = threading.Lock()
@@ -61,7 +66,7 @@ def _run(coro, timeout: float):
 
 async def _connect_one(name: str, cfg: dict, stack) -> ClientSession:
     """Open a server's transport and MCP session into `stack` (its AsyncExitStack), so the connection
-    outlives this coroutine and is closed later, in one place, by close_all."""
+    outlives this coroutine and is closed later, in one place, by the same task (see _serve_one)."""
     if "url" in cfg:
         read, write, *_ = await stack.enter_async_context(streamable_http_client(cfg["url"]))
     else:
@@ -72,10 +77,67 @@ async def _connect_one(name: str, cfg: dict, stack) -> ClientSession:
     return session
 
 
-# One AsyncExitStack per server, so each can be closed on its own by close_all. A plain dict instead of
-# a module-level stack: `connect_configured_servers` can be called more than once (e.g. a new project),
-# and a server already connected is left alone (see _connected).
-_stacks: dict[str, "contextlib.AsyncExitStack"] = {}
+async def _serve_one(name: str, cfg: dict, ready: "asyncio.Future", stop: asyncio.Event) -> None:
+    """The long-lived task that owns one server's connection for its whole life.
+
+    The transports MCP uses (stdio_client, streamable_http_client) open anyio cancel scopes that must
+    be exited by the very task that entered them. Running everything -- connect, list tools, serve
+    calls, close -- in this one task (instead of a fresh task per _run() call) is what guarantees that.
+    It connects, lists tools, reports readiness through `ready` (success or failure), then waits for
+    `stop` before its `async with` unwinds and closes the connection itself."""
+    async with contextlib.AsyncExitStack() as stack:
+        try:
+            session = await _connect_one(name, cfg, stack)
+            tools = (await session.list_tools()).tools
+        except Exception as e:
+            if not ready.done():
+                ready.set_exception(e)
+            return
+        if not ready.done():
+            ready.set_result((session, tools))
+        await stop.wait()
+
+
+async def _start_server(name: str, cfg: dict):
+    """Start `_serve_one` and wait for it to report ready or failure. On timeout, cancel the task and
+    wait for it to finish (so it gets to close its own connection) before giving up on this server."""
+    ready: "asyncio.Future" = asyncio.get_running_loop().create_future()
+    stop = asyncio.Event()
+    task = asyncio.create_task(_serve_one(name, cfg, ready, stop))
+    try:
+        session, tools = await asyncio.wait_for(ready, timeout=CONNECT_TIMEOUT_SECONDS)
+    except Exception:
+        task.cancel()
+        # Awaiting a task we just cancelled raises asyncio.CancelledError, a BaseException (not an
+        # Exception since Python 3.8): suppress it too, or it would replace the TimeoutError/connect
+        # error we are about to re-raise below.
+        with contextlib.suppress(Exception, asyncio.CancelledError):
+            await task
+        raise
+    return session, tools, task, stop
+
+
+async def _stop_one(task: "asyncio.Task", stop: asyncio.Event) -> None:
+    """Tell `_serve_one` to stop and wait for it to finish closing its own connection."""
+    stop.set()
+    await task
+
+
+def _real_error(e: BaseException) -> BaseException:
+    """Unwrap a single-cause ExceptionGroup: anyio's TaskGroups (inside the MCP transports) raise one
+    when the transport fails, and logging it as "unhandled errors in a TaskGroup" hides the actual
+    cause (e.g. the "Connection closed" of a server that died at startup)."""
+    while True:
+        causes = getattr(e, "exceptions", None)
+        if not causes or len(causes) != 1:
+            return e
+        e = causes[0]
+
+
+# Each connected server's long-lived task and the Event that tells it to stop (see _serve_one). A
+# plain dict instead of a module-level pair: `connect_configured_servers` can be called more than once
+# (e.g. a new project), and a server already connected is left alone (see _connected).
+_tasks: dict[str, tuple["asyncio.Task", asyncio.Event]] = {}
 
 
 def _content_blocks(result: types.CallToolResult) -> list[dict]:
@@ -136,17 +198,17 @@ def connect_configured_servers(configs: dict[str, dict]) -> list[str]:
     for name, cfg in configs.items():
         if name in _connected:
             continue
-        stack = contextlib.AsyncExitStack()
         try:
-            session = _run(_connect_one(name, cfg, stack), timeout=CONNECT_TIMEOUT_SECONDS)
-            tools = _run(session.list_tools(), timeout=CONNECT_TIMEOUT_SECONDS).tools
+            session, tools, task, stop = _run(
+                _start_server(name, cfg), timeout=CONNECT_TIMEOUT_SECONDS + _SHUTDOWN_GRACE_SECONDS
+            )
         except Exception as e:
-            log.warning("MCP server %r: could not connect (%s: %s)", name, type(e).__name__, e)
+            real = _real_error(e)
+            log.warning("MCP server %r: could not connect (%s: %s)", name, type(real).__name__, real)
             failed.append(name)
-            _run(stack.aclose(), timeout=CONNECT_TIMEOUT_SECONDS)
             continue
         _sessions[name] = session
-        _stacks[name] = stack
+        _tasks[name] = (task, stop)
         _connected.add(name)
         for tool in tools:
             try:
@@ -161,10 +223,11 @@ def connect_configured_servers(configs: dict[str, dict]) -> list[str]:
 def close_all() -> None:
     """Close every MCP session and its transport (process exit; also used by tests)."""
     for name in list(_connected):
-        stack = _stacks.pop(name, None)
-        if stack is not None:
+        entry = _tasks.pop(name, None)
+        if entry is not None:
+            task, stop = entry
             try:
-                _run(stack.aclose(), timeout=CONNECT_TIMEOUT_SECONDS)
+                _run(_stop_one(task, stop), timeout=CONNECT_TIMEOUT_SECONDS + _SHUTDOWN_GRACE_SECONDS)
             except Exception:
                 pass  # the server's own process may already be gone
         _sessions.pop(name, None)
