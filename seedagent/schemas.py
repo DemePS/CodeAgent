@@ -798,6 +798,20 @@ TOOLS = [
         },
     },
     {
+        "name": "open_file",
+        "description": (
+            "Open a file in the user's default application for it (their PDF viewer, image viewer, "
+            "spreadsheet program, ...), for them to look at. The user must approve. This only shows "
+            "the file; it does not read its content for you -- use read_file / read_pdf / read_excel "
+            "/ read_word / read_powerpoint / view_image for that."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"path": {"type": "string", "description": "File path relative to the current directory."}},
+            "required": ["path"],
+        },
+    },
+    {
         "name": "delete_file",
         "description": (
             "Delete one file. The user must always approve the deletion, in every mode including "
