@@ -845,9 +845,12 @@ TOOLS = [
             "(arguments after `python`: a script and its arguments, or -m and a module, e.g. "
             "[\"script.py\"], [\"-m\", \"pytest\", \"-q\"], [\"-m\", \"py_compile\", \"app.py\"]). "
             "The code cannot start subprocesses (subprocess, os.system, multiprocessing, ...) and cannot "
-            "create, modify, rename or delete files outside the temp folder and caches -- these raise "
-            "PermissionError. Use edit_file / write_file / delete_file for file changes. The user must "
-            "approve every run."
+            "create, modify, rename or delete files in the project -- these raise PermissionError; use "
+            "edit_file / write_file / delete_file for that. It CAN freely write files under the system "
+            "temp folder (tempfile.gettempdir() / tempfile.mkdtemp(), not the project): use this to "
+            "produce something write_file cannot, such as binary content (decode base64, generate an "
+            "image) -- write it to a temp file, then bring it into the project with copy_path. The user "
+            "must approve every run."
         ),
         "input_schema": {
             "type": "object",

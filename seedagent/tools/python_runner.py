@@ -56,7 +56,8 @@ def tool_run_python(code: str | None = None, args: list[str] | None = None, time
     python = [UV, "run", uv_sync_flag(), "--quiet", "python"] if UV else [sys.executable]
     cmd = [*python, "-c", GUARD_SOURCE, *guarded]
 
-    state.ui.panel("Run Python", [f"({'uv run python' if UV else sys.executable}, subprocesses and file changes blocked)",
+    state.ui.panel("Run Python", [f"({'uv run python' if UV else sys.executable}, subprocesses blocked, "
+                                  "file changes confined to the system temp folder and caches)",
                                   code if code else "python " + " ".join(args)], tone="run")
     if not (state.always_allow_python or state.auto_mode):
         answer = state.ui.confirm("\nRun this?", ("yes", "no", "always for this session"))
