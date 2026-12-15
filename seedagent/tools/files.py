@@ -4,6 +4,8 @@ import difflib
 import os
 import re
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 
 from .. import state
@@ -389,3 +391,34 @@ def tool_delete_folder(path: str) -> str:
     return f"Deleted folder {name} ({files} file(s), {folders} subfolder(s)).{note}"
 
 
+def _open_with_default_app(p: Path) -> bool:
+    """Open p in the OS's default application for it, detached from the terminal so nothing waits on
+    it and its own messages never land in the agent's prompt (same approach as mail._open_url, for a
+    local path instead of a URL)."""
+    if sys.platform == "win32":
+        try:
+            os.startfile(p)
+        except OSError:
+            return False
+        return True
+    opener = "open" if sys.platform == "darwin" else shutil.which("xdg-open")
+    if not opener:
+        return False
+    try:
+        subprocess.Popen([opener, str(p)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                          stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        return False
+    return True
+
+
+def tool_open_file(path: str) -> str:
+    p = resolve_readable(path)  # shows the file, never changes it: reading it is enough
+    if not p.exists():
+        raise ToolError(f"Not found: {path}")
+    if p.is_dir():
+        raise ToolError(f"{path} is a folder, not a file.")
+    approve(f"Open {rel_name(p)} in its default application?")
+    if not _open_with_default_app(p):
+        raise ToolError(f"Could not open {display(p)}: no default application is registered for it, or it failed to start.")
+    return f"Opened {display(p)} in its default application."

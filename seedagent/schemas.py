@@ -798,6 +798,20 @@ TOOLS = [
         },
     },
     {
+        "name": "open_file",
+        "description": (
+            "Open a file in the user's default application for it (their PDF viewer, image viewer, "
+            "spreadsheet program, ...), for them to look at. The user must approve. This only shows "
+            "the file; it does not read its content for you -- use read_file / read_pdf / read_excel "
+            "/ read_word / read_powerpoint / view_image for that."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {"path": {"type": "string", "description": "File path relative to the current directory."}},
+            "required": ["path"],
+        },
+    },
+    {
         "name": "delete_file",
         "description": (
             "Delete one file. The user must always approve the deletion, in every mode including "
@@ -845,9 +859,12 @@ TOOLS = [
             "(arguments after `python`: a script and its arguments, or -m and a module, e.g. "
             "[\"script.py\"], [\"-m\", \"pytest\", \"-q\"], [\"-m\", \"py_compile\", \"app.py\"]). "
             "The code cannot start subprocesses (subprocess, os.system, multiprocessing, ...) and cannot "
-            "create, modify, rename or delete files outside the temp folder and caches -- these raise "
-            "PermissionError. Use edit_file / write_file / delete_file for file changes. The user must "
-            "approve every run."
+            "create, modify, rename or delete files in the project -- these raise PermissionError; use "
+            "edit_file / write_file / delete_file for that. It CAN freely write files under the system "
+            "temp folder (tempfile.gettempdir() / tempfile.mkdtemp(), not the project): use this to "
+            "produce something write_file cannot, such as binary content (decode base64, generate an "
+            "image) -- write it to a temp file, then bring it into the project with copy_path. The user "
+            "must approve every run."
         ),
         "input_schema": {
             "type": "object",

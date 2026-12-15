@@ -100,6 +100,65 @@ def test_copy_folder_skips_git_and_never_overwrites(workspace, ui):
         files.tool_copy_path("tpl", "tpl/inner")
 
 
+def test_open_file_asks_first_and_launches_xdg_open(workspace, ui, monkeypatch):
+    (workspace / "report.pdf").write_text("x")
+    calls = []
+    monkeypatch.setattr(files.sys, "platform", "linux")
+    monkeypatch.setattr(files.shutil, "which", lambda name: "/usr/bin/xdg-open")
+    monkeypatch.setattr(files.subprocess, "Popen", lambda cmd, **kw: calls.append((cmd, kw)))
+    ui.answers = ["yes"]
+    assert "Opened" in files.tool_open_file("report.pdf")
+    assert ui.events[0][:2] == ("confirm", "Open report.pdf in its default application?")
+    cmd, kw = calls[0]
+    assert cmd == ["/usr/bin/xdg-open", str(workspace / "report.pdf")] and kw["start_new_session"]
+    assert kw["stdin"] == kw["stdout"] == kw["stderr"] == files.subprocess.DEVNULL
+
+
+def test_open_file_refused_raises_tool_error(workspace, ui, monkeypatch):
+    (workspace / "a.txt").write_text("x")
+    monkeypatch.setattr(files.subprocess, "Popen", lambda cmd, **kw: pytest.fail("should not open"))
+    ui.answers = ["no"]
+    with pytest.raises(ToolError, match="rejected"):
+        files.tool_open_file("a.txt")
+
+
+def test_open_file_uses_open_on_macos(workspace, ui, monkeypatch):
+    (workspace / "a.txt").write_text("x")
+    calls = []
+    monkeypatch.setattr(files.sys, "platform", "darwin")
+    monkeypatch.setattr(files.subprocess, "Popen", lambda cmd, **kw: calls.append((cmd, kw)))
+    ui.answers = ["yes"]
+    files.tool_open_file("a.txt")
+    assert calls[0][0] == ["open", str(workspace / "a.txt")]
+
+
+def test_open_file_uses_startfile_on_windows(workspace, ui, monkeypatch):
+    (workspace / "a.txt").write_text("x")
+    calls = []
+    monkeypatch.setattr(files.sys, "platform", "win32")
+    monkeypatch.setattr(files.os, "startfile", lambda p: calls.append(p), raising=False)
+    ui.answers = ["yes"]
+    files.tool_open_file("a.txt")
+    assert calls == [workspace / "a.txt"]
+
+
+def test_open_file_missing_or_folder_raises_tool_error(workspace, ui):
+    (workspace / "sub").mkdir()
+    with pytest.raises(ToolError, match="Not found"):
+        files.tool_open_file("missing.txt")
+    with pytest.raises(ToolError, match="a folder, not a file"):
+        files.tool_open_file("sub")
+
+
+def test_open_file_with_no_default_app_raises_tool_error(workspace, ui, monkeypatch):
+    (workspace / "a.txt").write_text("x")
+    monkeypatch.setattr(files.sys, "platform", "linux")
+    monkeypatch.setattr(files.shutil, "which", lambda name: None)
+    ui.answers = ["yes"]
+    with pytest.raises(ToolError, match="Could not open"):
+        files.tool_open_file("a.txt")
+
+
 def test_grep_and_list(workspace):
     (workspace / "src").mkdir()
     (workspace / "src" / "m.py").write_text("def hello():\n    return 1\n")

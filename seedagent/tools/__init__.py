@@ -29,6 +29,7 @@ from ..tools.files import (
     tool_edit_file,
     tool_grep,
     tool_list_directory,
+    tool_open_file,
     tool_read_file,
     tool_write_file,
 )
@@ -85,6 +86,7 @@ TOOL_HANDLERS = {
     "add_pivot_table": tool_add_pivot_table,
     "restore_backup": tool_restore_backup,
     "copy_path": tool_copy_path,
+    "open_file": tool_open_file,
     "delete_file": tool_delete_file,
     "delete_folder": tool_delete_folder,
     "ask_human": tool_ask_human,

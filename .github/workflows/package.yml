@@ -61,7 +61,11 @@ jobs:
       - name: The wheel installed with pip, with the newest compatible dependencies
         run: |
           python3 -m venv /tmp/fresh
-          /tmp/fresh/bin/pip install -q dist/*.whl pytest
+          # pytest pinned to uv.lock's version: pytest 9.2 changed monkeypatch.setattr to peek at
+          # target.__dict__ to guess the old value instead of trusting getattr(), which breaks
+          # seedagent.state's module-level __getattr__/__setattr__ proxy (nothing it proxies is ever
+          # actually in the module's own __dict__) with spurious AttributeErrors at fixture teardown.
+          /tmp/fresh/bin/pip install -q dist/*.whl "pytest==9.1.1"
           /tmp/fresh/bin/coding-agent --help > /dev/null
           mkdir /tmp/package-src && cp -r tests /tmp/package-src/tests && cd /tmp/package-src
           /tmp/fresh/bin/python -m pytest -q -p no:cacheprovider tests
