@@ -376,7 +376,20 @@ MEMORY_MAX_CHARS = 12_000  # the curator keeps notes.md under this size
 MEMORY_EXIT_WAIT_SECONDS = 60
 
 # Context window management; see the "Context management" section below.
-DEFAULT_CONTEXT_WINDOW = int(os.environ.get("AGENT_CONTEXT_WINDOW") or 200_000)  # tokens, per deployment
+# Every current Claude model has a native window of 1,000,000 tokens, no beta flag needed, except Haiku 4.5
+# (200,000); matched as a prefix, like NO_IMAGE_MODELS, so a dated or suffixed id of the same model still
+# matches. Anything else -- an older or unlisted model, an unnamed Foundry deployment, or DeepSeek (still
+# unverified, see TODO.md) -- keeps the previous, conservative floor. AGENT_CONTEXT_WINDOW overrides either,
+# and a deployment smaller than this guesses is still caught at runtime by learn_window().
+LARGE_CONTEXT_MODELS = ("claude-opus-5", "claude-opus-4-6", "claude-opus-4-7", "claude-opus-4-8",
+                        "claude-sonnet-5", "claude-sonnet-4-6", "claude-haiku-5", "claude-fable-5", "claude-mythos-5")
+
+
+def _model_context_window() -> int:
+    return 1_000_000 if get_model().lower().startswith(LARGE_CONTEXT_MODELS) else 200_000
+
+
+DEFAULT_CONTEXT_WINDOW = int(os.environ.get("AGENT_CONTEXT_WINDOW") or _model_context_window())  # tokens, per deployment
 CLEAR_AT = 0.50    # above this share of the window, old tool outputs are cleared...
 CLEAR_MIN_FREE = 0.10  # ...but only when that frees at least this share of the window: each clearing edits the history,
                        # so the cached conversation is lost from there; clearing a lot at once keeps it rare

@@ -142,7 +142,8 @@ the conversation uses and prints it after each instruction ("[context] 84k / 200
 Past 50% it replaces old tool outputs with a short note (Claude re-reads files when needed);
 past 70% it compacts: a summary call replaces the earlier conversation with a brief (goal,
 decisions, files changed, state, next steps). If the API still says the prompt is too long, it
-compacts and retries once. AGENT_CONTEXT_WINDOW (default 200000) is your deployment's window;
+compacts and retries once. AGENT_CONTEXT_WINDOW is your deployment's window (default: 1000000 for a
+current Claude model, 200000 for anything else -- see seedagent.config.LARGE_CONTEXT_MODELS);
 AGENT_COMPACT_MODEL picks the deployment that writes summaries (default: the main one).
 Pasting: multi-line text pasted at the "You:" prompt (a traceback, a code snippet) is sent as
 one instruction. You can also type three double quotes on a line of their own, then paste or
