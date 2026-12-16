@@ -6,6 +6,7 @@ import os
 import re
 
 import anthropic
+import httpx
 
 from .config import SettingError, current_api_key, get_model, key_location, model_setting, uses_anthropic_api, uses_deepseek
 
@@ -86,6 +87,12 @@ def describe(error: BaseException) -> str | None:
                 "by Python." if "CERTIFICATE_VERIFY_FAILED" in cause or "certificate" in cause.lower() else
                 " Check the endpoint, your network, VPN or proxy.")
         return f"Could not reach {endpoint()} (network error: {cause}).{hint}"
+    if isinstance(error, httpx.TransportError):
+        # A failure while the *body* of a streaming response was being read (the connection dropped mid-
+        # answer): the SDK wraps a failure at the start of a request into APIConnectionError, but not one
+        # raised later while iterating the stream, so it would otherwise reach here unexplained and crash
+        # the turn instead of ending it cleanly.
+        return f"Lost the connection to {endpoint()} while it was answering (network error: {root_cause(error)}). Retry."
     try:
         from azure.core.exceptions import ClientAuthenticationError
     except ImportError:

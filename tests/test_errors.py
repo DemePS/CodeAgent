@@ -75,6 +75,32 @@ def test_failed_microsoft_sign_in_is_explained(monkeypatch):
     assert "az login" in errors.describe(error)
 
 
+def test_a_dropped_stream_is_explained(project):
+    # The SDK wraps a failure at the start of a request into APIConnectionError, but a connection that
+    # drops while a streaming response's body is still being read (e.g. "peer closed connection without
+    # sending complete message body") raises the raw httpx error instead -- describe() must still explain it.
+    error = httpx.RemoteProtocolError("peer closed connection without sending complete message body (incomplete chunked read)")
+    explanation = errors.describe(error)
+    assert explanation is not None
+    assert ENDPOINT in explanation and "incomplete chunked read" in explanation
+
+
+def test_a_dropped_stream_ends_the_turn_instead_of_crashing_it(project, monkeypatch):
+    from seedagent import loop
+
+    def dropping(client, messages, max_tokens, call):
+        raise httpx.RemoteProtocolError("peer closed connection without sending complete message body (incomplete chunked read)")
+
+    monkeypatch.setattr(session, "_get_client", lambda: client_answering(200, {}))
+    monkeypatch.setattr(loop, "_stream", dropping)
+    session.open_project(project, ui=(ui := HeadlessUI()))
+    errors_seen = []
+    ui.error = errors_seen.append
+    assert session.send("hello") is False
+    assert len(errors_seen) == 1 and "incomplete chunked read" in errors_seen[0]
+    assert session.messages == []
+
+
 def test_unrelated_errors_are_not_hidden(project, monkeypatch):
     def broken():
         raise ValueError("a bug")
