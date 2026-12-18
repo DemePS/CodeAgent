@@ -68,7 +68,8 @@ def test_model_setting_follows_the_service():
 
 
 def test_the_context_window_default_by_model(env, monkeypatch):
-    monkeypatch.setattr(config, "uses_deepseek", lambda: False)
+    """Matched by model id alone, not by provider: any model in VERIFIED_CONTEXT_WINDOWS gets its real window,
+    whoever is serving it -- Claude on Anthropic's API, DeepSeek, or (if the name happens to match) Foundry."""
     monkeypatch.setattr(config, "get_model", lambda: "claude-sonnet-5")
     assert config._model_context_window() == 1_000_000
     monkeypatch.setattr(config, "get_model", lambda: "claude-sonnet-5-20261101")  # a dated id of the same model
@@ -77,8 +78,10 @@ def test_the_context_window_default_by_model(env, monkeypatch):
     assert config._model_context_window() == 200_000
     monkeypatch.setattr(config, "get_model", lambda: "my-foundry-deployment")  # tells us nothing about the model
     assert config._model_context_window() == 200_000
-    monkeypatch.setattr(config, "uses_deepseek", lambda: True)  # deepseek-flash and deepseek-v4-pro alike: verified
-    assert config._model_context_window() == config.DEEPSEEK_CONTEXT_WINDOW == 1_048_576
+    monkeypatch.setattr(config, "get_model", lambda: "deepseek-flash")  # verified directly against api.deepseek.com
+    assert config._model_context_window() == 1_048_576
+    monkeypatch.setattr(config, "get_model", lambda: "deepseek-v4-pro")
+    assert config._model_context_window() == 1_048_576
 
 
 def test_access_denied_names_the_right_key(env):
