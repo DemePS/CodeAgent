@@ -118,8 +118,22 @@ def tool_load_skill(name: str) -> str:
             f"Unknown skill '{name}'. Available: {', '.join(sorted(state.skills)) or 'none'}. "
             f"Searched {searched_folders()}. A skill is a folder containing SKILL.md."
         )
+    try:
+        text = skill_md.read_text(encoding="utf-8")
+    except OSError:
+        # The catalog was built earlier in the session; this one's SKILL.md was since renamed, moved or
+        # removed. Re-scan once and either read the current file (same name, moved folder) or say so cleanly,
+        # instead of a raw FileNotFoundError and a stale entry for the rest of the session.
+        state.skills = discover_skills()
+        skill_md = state.skills.get(name)
+        if skill_md is None:
+            raise ToolError(
+                f"'{name}' is no longer available (its SKILL.md was moved or removed since this session started). "
+                f"Available: {', '.join(sorted(state.skills)) or 'none'}."
+            )
+        text = skill_md.read_text(encoding="utf-8")
     state.ui.status(f"[skill] {name}")
-    return skill_md.read_text(encoding="utf-8")
+    return text
 
 
 
