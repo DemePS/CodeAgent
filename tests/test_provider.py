@@ -67,6 +67,20 @@ def test_model_setting_follows_the_service():
     assert model_with(ANTHROPIC_API_KEY="k") == "claude-sonnet-5"
 
 
+def test_the_context_window_default_by_model(env, monkeypatch):
+    monkeypatch.setattr(config, "uses_deepseek", lambda: False)
+    monkeypatch.setattr(config, "get_model", lambda: "claude-sonnet-5")
+    assert config._model_context_window() == 1_000_000
+    monkeypatch.setattr(config, "get_model", lambda: "claude-sonnet-5-20261101")  # a dated id of the same model
+    assert config._model_context_window() == 1_000_000
+    monkeypatch.setattr(config, "get_model", lambda: "claude-haiku-4-5")  # the one current-model exception: 200,000
+    assert config._model_context_window() == 200_000
+    monkeypatch.setattr(config, "get_model", lambda: "my-foundry-deployment")  # tells us nothing about the model
+    assert config._model_context_window() == 200_000
+    monkeypatch.setattr(config, "uses_deepseek", lambda: True)  # deepseek-flash and deepseek-v4-pro alike: verified
+    assert config._model_context_window() == config.DEEPSEEK_CONTEXT_WINDOW == 1_048_576
+
+
 def test_access_denied_names_the_right_key(env):
     env.setenv("ANTHROPIC_API_KEY", "anthropic-key")
     request = httpx.Request("POST", "https://api.anthropic.com/v1/messages")

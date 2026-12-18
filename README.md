@@ -74,9 +74,10 @@ still turns all searching off, and `coding-agent --check` shows `Web search: dee
 (DeepSeek caches by itself); no PDF `document` blocks, so `read_pdf` sends pages as rendered images instead (pypdfium2) and scans are read
 by OCR or by looking at the page; thinking is sent as `disabled` for `CODEAGENT_THINKING=off`. `deepseek-flash` looks at images;
 `deepseek-v4-pro` does not (it answers "unsupported image"): the tools that return an image are then not offered and `read_pdf` has no visual
-mode (`AGENT_VISION=on|off` overrides the list for a model that is not in it). DeepSeek's real window is unverified, so the agent assumes
-a conservative 200,000 tokens there; set `AGENT_CONTEXT_WINDOW` if you know it's larger (a current Claude model defaults to 1,000,000
-instead, with no need to set this). An application can hand the key over without any environment variable: `configure(api_key=..., model=...)`.
+mode (`AGENT_VISION=on|off` overrides the list for a model that is not in it). DeepSeek's real window, confirmed by sending an oversized
+prompt and reading its "maximum context length" error, is 1,048,576 tokens for `deepseek-flash` and `deepseek-v4-pro` alike -- the
+agent's default for either; set `AGENT_CONTEXT_WINDOW` only to override that. An application can hand the key over without any
+environment variable: `configure(api_key=..., model=...)`.
 
 ## Use it in the terminal
 

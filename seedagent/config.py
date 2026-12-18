@@ -378,14 +378,19 @@ MEMORY_EXIT_WAIT_SECONDS = 60
 # Context window management; see the "Context management" section below.
 # Every current Claude model has a native window of 1,000,000 tokens, no beta flag needed, except Haiku 4.5
 # (200,000); matched as a prefix, like NO_IMAGE_MODELS, so a dated or suffixed id of the same model still
-# matches. Anything else -- an older or unlisted model, an unnamed Foundry deployment, or DeepSeek (still
-# unverified, see TODO.md) -- keeps the previous, conservative floor. AGENT_CONTEXT_WINDOW overrides either,
+# matches. DeepSeek's real window (deepseek-flash and deepseek-v4-pro alike) was unverified, but a real
+# "prompt is too long" call confirms 1,048,576 tokens for both. Anything else -- an older or unlisted
+# model, or an unnamed Foundry deployment -- keeps the previous, conservative floor, since a Foundry
+# deployment name tells us nothing about the model behind it. AGENT_CONTEXT_WINDOW overrides any of this,
 # and a deployment smaller than this guesses is still caught at runtime by learn_window().
 LARGE_CONTEXT_MODELS = ("claude-opus-5", "claude-opus-4-6", "claude-opus-4-7", "claude-opus-4-8",
                         "claude-sonnet-5", "claude-sonnet-4-6", "claude-haiku-5", "claude-fable-5", "claude-mythos-5")
+DEEPSEEK_CONTEXT_WINDOW = 1_048_576
 
 
 def _model_context_window() -> int:
+    if uses_deepseek():
+        return DEEPSEEK_CONTEXT_WINDOW
     return 1_000_000 if get_model().lower().startswith(LARGE_CONTEXT_MODELS) else 200_000
 
 

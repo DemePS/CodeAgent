@@ -270,10 +270,14 @@ def is_context_overflow(error: anthropic.APIStatusError) -> bool:
 
 
 def learn_window(error: anthropic.APIStatusError) -> None:
-    """'prompt is too long: 210000 tokens > 200000 maximum' tells us the real window."""
-    match = re.search(r"(\d+) tokens? > (\d+)", str(error.message))
-    if match and int(match.group(2)) < state.context_window:
-        state.context_window = int(match.group(2))
+    """Anthropic: 'prompt is too long: 210000 tokens > 200000 maximum'. DeepSeek: "this model's maximum
+    context length is 1048576 tokens. However, you requested 2000047 tokens". Either tells us the real window."""
+    message = str(error.message)
+    anthropic_style = re.search(r"(\d+) tokens? > (\d+)", message)
+    deepseek_style = re.search(r"maximum context length is (\d+) tokens", message)
+    real_window = int(anthropic_style.group(2)) if anthropic_style else int(deepseek_style.group(1)) if deepseek_style else None
+    if real_window is not None and real_window < state.context_window:
+        state.context_window = real_window
         state.ui.status(f"[context] this deployment's window is {state.context_window:,} tokens; "
                         "set AGENT_CONTEXT_WINDOW to that value")
 

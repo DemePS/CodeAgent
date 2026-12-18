@@ -2,8 +2,9 @@
 
 ## DeepSeek (when the key is available)
 - Set `DEEPSEEK_API_KEY` and run `coding-agent --check`, then one instruction that uses tools.
-- Still unverified with a real call: the context window of `deepseek-flash` (set `AGENT_CONTEXT_WINDOW`), the
-  `thinking: disabled` field, and the wording of DeepSeek's "prompt too long" error (`learn_window` parses Anthropic's).
+- The context window (`deepseek-flash` and `deepseek-v4-pro` both: 1,048,576 tokens, confirmed 2026-12-18 by sending an
+  oversized prompt and reading the real limit off the "maximum context length" error) and `learn_window`'s parsing of
+  that error's wording are now verified and in `config.py`/`context.py`. Still unverified: the `thinking: disabled` field.
 - Visual `read_pdf` is refused on DeepSeek: pages could be sent as images instead (needs a PDF renderer).
 - web_search on DeepSeek (`tools/search.py`) is written and tested call by call, but not yet inside a real turn: check that
   the model calls it with keywords rather than a sentence, and that 4 searches (`AGENT_WEB_SEARCHES_PER_TURN`) is the right cap.

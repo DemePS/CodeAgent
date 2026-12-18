@@ -2,6 +2,7 @@
 
 import json
 
+import anthropic
 import httpx
 import pytest
 from anthropic import AnthropicFoundry
@@ -284,6 +285,34 @@ def test_old_tool_outputs_are_cleared_only_when_that_frees_a_good_share_of_the_w
     context.manage_context(None, big)
     assert big[2]["content"][0]["content"] == config.CLEARED_NOTE and big[4]["content"][0]["content"] == config.CLEARED_NOTE
     assert big[-1]["content"][0]["content"] == "x" * 4000          # the latest output stays
+
+
+def _overflow_error(message: str) -> anthropic.APIStatusError:
+    response = httpx.Response(400, request=httpx.Request("POST", "https://x/v1/messages"))
+    return anthropic.APIStatusError(message, response=response, body=None)
+
+
+def test_learn_window_parses_anthropics_wording(monkeypatch):
+    from seedagent import state
+    monkeypatch.setattr(state, "context_window", 300_000)
+    context.learn_window(_overflow_error("prompt is too long: 210000 tokens > 200000 maximum"))
+    assert state.context_window == 200_000
+
+
+def test_learn_window_parses_deepseeks_wording_too(monkeypatch):
+    from seedagent import state
+    monkeypatch.setattr(state, "context_window", 2_000_000)
+    context.learn_window(_overflow_error(
+        "This model's maximum context length is 1048576 tokens. However, you requested 2000047 tokens "
+        "(2000031 in the messages, 16 in the completion). Please reduce the length of the messages or completion."))
+    assert state.context_window == 1_048_576
+
+
+def test_learn_window_never_raises_the_window_back_up(monkeypatch):
+    from seedagent import state
+    monkeypatch.setattr(state, "context_window", 100_000)  # already lower than the error reports
+    context.learn_window(_overflow_error("prompt is too long: 210000 tokens > 200000 maximum"))
+    assert state.context_window == 100_000
 
 
 def test_the_system_prompt_has_its_own_cache_point(workspace, monkeypatch):
