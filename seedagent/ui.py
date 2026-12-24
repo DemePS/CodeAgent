@@ -1,9 +1,9 @@
 """How the agent talks to the person: the UI interface, and its terminal implementation.
 
 The core (loop, tools, safety rules) never prints or reads input itself; it calls `state.ui`.
-TerminalUI renders to a terminal (clickable `path:line` links, paste-safe prompts, streamed text all
-in plain print()+ANSI; panels, diffs and cell-change tables through `rich`); the desktop app provides
-another implementation that sends the same calls to its window.
+TerminalUI renders to a terminal through `rich` (the streamed answer as live-updated Markdown, panels,
+diffs, cell-change tables), with clickable `path:line` links and paste-safe prompts; the desktop app
+provides another implementation that sends the same calls to its window.
 """
 
 from __future__ import annotations
@@ -32,10 +32,6 @@ from .config import EDITOR, FILE_REF, LINKS_ENABLED, provider_label
 # literally, not be parsed as a style tag (and silently dropped if the tag is not a real style).
 console = Console(markup=False, highlight=False)
 
-# The marks that make rendering the streamed answer as Markdown worth it: a link, a fence, a heading, a
-# list, a table, a blockquote, bold/italic. A plain sentence is printed as it was before (cheaper, and a
-# rich render of every token would re-parse the whole answer on each chunk).
-MARKDOWN_HINT = re.compile(r"```|`[^`\n]+`|^\s{0,3}#{1,6}\s|^\s*[-*+]\s|^\s*\d+[.)]\s|^\s*>\s|\[[^\]]+\]\([^)]+\)|\*\*[^*\n]+\*\*", re.M)
 
 
 class UI:
@@ -156,45 +152,29 @@ def linkify_markdown(text: str) -> str:
     return _file_refs(text, lambda p, line, label: f"[{label}]({file_url(p, line)})")
 
 
-class LinkedPrinter:
-    """Prints streamed text word by word, so a `path:line` split across chunks still gets linked."""
-
-    def __init__(self) -> None:
-        self.pending = ""
-
-    def write(self, text: str) -> None:
-        self.pending += text
-        cut = max(self.pending.rfind(c) for c in " \n\t")
-        if cut >= 0:
-            print(linkify(self.pending[:cut + 1]), end="", flush=True)
-            self.pending = self.pending[cut + 1:]
-
-    def flush(self) -> None:
-        if self.pending:
-            print(linkify(self.pending), end="", flush=True)
-            self.pending = ""
-
-
-def _is_markdown(text: str) -> bool:
-    """True when the text carries markdown worth rendering (a link, a fence, a heading, a list, a table...)."""
-    return bool(MARKDOWN_HINT.search(text))
-
-
 class MarkdownPrinter:
-    """Re-renders the streamed answer through `rich.markdown.Markdown`, redrawn as it arrives.
+    """Re-renders the streamed answer through `rich.markdown.Markdown`, redrawn live as it arrives.
 
-    While the answer is streaming, the accumulated text is handed to a `Live` display as Markdown, so the
-    person sees formatted text (not raw `**`, `#`, backticks). `path:line` references become markdown
-    links (`linkify_markdown`) before parsing: rich then builds the OSC 8 sequence itself, with the
-    zero-width accounting right -- raw escapes in plain text are what get garbled by a rich renderable.
-    Text without any markdown (a plain sentence) is left as it was, printed as it arrives.
+    The whole answer, accumulated so far, is re-parsed and redrawn on each word boundary, through one
+    `Live` display held open for the answer's whole duration: Markdown needs the complete text to parse
+    correctly (a code fence or a list is not known to be finished until something follows it), so there
+    is no way to render only the newly arrived chunk. Keeping everything inside the same `Live` from the
+    first word on (rather than switching from a plain print() into a `Live` once markdown appears, and
+    trying to erase what plain print() already put on screen) avoids having to work out how many on-screen
+    rows that earlier text took: counting its '\\n' characters is not that, since a terminal wraps a long
+    line with none of its own accord, and erasing the wrong number of rows is exactly what used to leave
+    stray, overlapping copies of the start of the answer on screen.
+
+    `path:line` references become markdown links (`linkify_markdown`) before parsing: rich then builds
+    the OSC 8 hyperlink itself, with the right zero-width accounting -- a raw OSC 8 escape fed through a
+    rich renderable (as `linkify()` makes) is what gets garbled instead.
     """
 
     def __init__(self) -> None:
-        self.pending = ""   # text of the current word not yet shown
-        self.shown = ""     # everything shown so far in this answer
-        self._shown_to = 0  # how much of `shown` was already printed in plain mode
-        self._live: Live | None = None
+        self.pending = ""  # text of the current word not yet shown
+        self.shown = ""    # everything shown so far in this answer
+        self._live = Live(console=console, auto_refresh=False, transient=False)
+        self._live.start()
 
     def write(self, text: str) -> None:
         self.pending += text
@@ -202,42 +182,17 @@ class MarkdownPrinter:
         if cut >= 0:
             self.shown += self.pending[:cut + 1]
             self.pending = self.pending[cut + 1:]
-            self._show()
+            self._render()
 
     def flush(self) -> None:
         if self.pending:
             self.shown += self.pending
             self.pending = ""
-        self._show()
-        self._stop()
+            self._render()
+        self._live.stop()
 
-    def _show(self) -> None:
-        """Show the text accumulated so far: plain print() first, then through a Live Markdown display."""
-        if not self.shown:
-            return
-        if self._live is not None:
-            self._live.update(Markdown(linkify_markdown(self.shown), justify="left"), refresh=True)
-            return
-        if not _is_markdown(self.shown):
-            print(linkify(self.shown[self._shown_to:]), end="", flush=True)
-            self._shown_to = len(self.shown)
-            return
-        # Markdown appeared: the whole block is rendered by rich from here on. Whatever was already
-        # printed in plain mode is erased first (the cursor moves back over it), so the Live display
-        # owns the block and redraws it in place -- no plain text left above the formatted answer.
-        already = self.shown[:self._shown_to]
-        if already:
-            sys.stdout.write(f"\033[{already.count(chr(10)) + 1}A\033[J")
-            sys.stdout.flush()
-        self._shown_to = 0
-        self._live = Live(console=console, auto_refresh=True, transient=False, redirect_stdout=False)
-        self._live.start()
+    def _render(self) -> None:
         self._live.update(Markdown(linkify_markdown(self.shown), justify="left"), refresh=True)
-
-    def _stop(self) -> None:
-        if self._live is not None:
-            self._live.stop()
-            self._live = None
 
 
 def pending_input() -> bool:
