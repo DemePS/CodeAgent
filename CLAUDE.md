@@ -4,10 +4,7 @@ Notes for working on this repository (CodeAgent: the engine under WaxalAgent, Is
 
 ## Running things
 
-- Tests: `uv run python -m pytest tests -q`. Three tests already fail without any change and are not caused by new work:
-  `tests/test_loop.py::test_session_with_tool_subset_and_custom_prompt`,
-  `tests/test_mail.py::test_web_sign_in_refuses_mailboxes_and_points_to_mail_draft`,
-  `tests/test_provider.py::test_model_setting_follows_the_service`.
+- Tests: `uv run python -m pytest tests -q`. Should be fully green (no pre-existing failures as of 1.8.1).
 - The library index (search_library): `uv run coding-agent --index FOLDER` (OCR of scans included, slow, once);
   `AGENT_INDEX_DIR` and `AGENT_OCR_DIR` move the index and the OCR cache (use a temp folder in experiments).
 - Text of PDFs is read by pdfium, not pypdf (pypdf plus fontTools garbled most pages of one PDF).
