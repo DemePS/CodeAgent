@@ -17,6 +17,8 @@ from pathlib import Path
 
 from rich.box import ROUNDED
 from rich.console import Console
+from rich.live import Live
+from rich.markdown import Markdown
 from rich.panel import Panel
 from rich.syntax import Syntax
 from rich.table import Table
@@ -29,6 +31,11 @@ from .config import EDITOR, FILE_REF, LINKS_ENABLED, provider_label
 # spreadsheet content), never markup we write ourselves -- a stray "[0.00]" or "[my-branch]" must print
 # literally, not be parsed as a style tag (and silently dropped if the tag is not a real style).
 console = Console(markup=False, highlight=False)
+
+# The marks that make rendering the streamed answer as Markdown worth it: a link, a fence, a heading, a
+# list, a table, a blockquote, bold/italic. A plain sentence is printed as it was before (cheaper, and a
+# rich render of every token would re-parse the whole answer on each chunk).
+MARKDOWN_HINT = re.compile(r"```|`[^`\n]+`|^\s{0,3}#{1,6}\s|^\s*[-*+]\s|^\s*\d+[.)]\s|^\s*>\s|\[[^\]]+\]\([^)]+\)|\*\*[^*\n]+\*\*", re.M)
 
 
 class UI:
@@ -102,23 +109,23 @@ class UI:
 
 # ------------------------------------------------------------------------------------ terminal
 
+def file_url(p: Path, line: int) -> str:
+    """The URL a terminal hyperlink or a markdown link points at: p opened at the given line."""
+    posix = p.as_posix()
+    if EDITOR in ("vscode", "cursor"):
+        return f"{EDITOR}://file{'' if posix.startswith('/') else '/'}{posix}:{line}"
+    return p.as_uri()  # plain file:// links cannot carry a line number
+
+
 def file_link(p: Path, line: int, label: str) -> str:
     """Wrap label in a terminal hyperlink that opens p at the given line."""
     if not LINKS_ENABLED:
         return label
-    posix = p.as_posix()
-    if EDITOR in ("vscode", "cursor"):
-        url = f"{EDITOR}://file{'' if posix.startswith('/') else '/'}{posix}:{line}"
-    else:
-        url = p.as_uri()  # plain file:// links cannot carry a line number
-    return f"\033]8;;{url}\033\\{label}\033]8;;\033\\"
+    return f"\033]8;;{file_url(p, line)}\033\\{label}\033]8;;\033\\"
 
 
-def linkify(text: str) -> str:
-    """Turn every `path:line` that names an existing workspace file into a clickable link."""
-    if not LINKS_ENABLED:
-        return text
-
+def _file_refs(text: str, link: str) -> str:
+    """Replace every `path:line` naming an existing workspace file by link(p, line, matched_text)."""
     def replace(m: re.Match) -> str:
         for base in (state.workspace, state.cwd):  # usually root-relative, but accept either
             try:
@@ -126,10 +133,27 @@ def linkify(text: str) -> str:
             except (OSError, ValueError):
                 continue
             if (p == state.workspace or state.workspace in p.parents) and p.is_file():
-                return file_link(p, int(m.group(2)), m.group(0))
+                return link(p, int(m.group(2)), m.group(0))
         return m.group(0)
 
     return FILE_REF.sub(replace, text)
+
+
+def linkify(text: str) -> str:
+    """Turn every `path:line` that names an existing workspace file into a clickable hyperlink."""
+    if not LINKS_ENABLED:
+        return text
+    return _file_refs(text, lambda p, line, label: file_link(p, line, label))
+
+
+def linkify_markdown(text: str) -> str:
+    """The same `path:line` references, written as markdown links: [path:line](url).
+
+    rich's Markdown renders those as hyperlinks itself, keeping the correct zero-width accounting --
+    raw OSC 8 escapes fed through a rich renderable get garbled instead."""
+    if not LINKS_ENABLED:
+        return text
+    return _file_refs(text, lambda p, line, label: f"[{label}]({file_url(p, line)})")
 
 
 class LinkedPrinter:
@@ -149,6 +173,71 @@ class LinkedPrinter:
         if self.pending:
             print(linkify(self.pending), end="", flush=True)
             self.pending = ""
+
+
+def _is_markdown(text: str) -> bool:
+    """True when the text carries markdown worth rendering (a link, a fence, a heading, a list, a table...)."""
+    return bool(MARKDOWN_HINT.search(text))
+
+
+class MarkdownPrinter:
+    """Re-renders the streamed answer through `rich.markdown.Markdown`, redrawn as it arrives.
+
+    While the answer is streaming, the accumulated text is handed to a `Live` display as Markdown, so the
+    person sees formatted text (not raw `**`, `#`, backticks). `path:line` references become markdown
+    links (`linkify_markdown`) before parsing: rich then builds the OSC 8 sequence itself, with the
+    zero-width accounting right -- raw escapes in plain text are what get garbled by a rich renderable.
+    Text without any markdown (a plain sentence) is left as it was, printed as it arrives.
+    """
+
+    def __init__(self) -> None:
+        self.pending = ""   # text of the current word not yet shown
+        self.shown = ""     # everything shown so far in this answer
+        self._shown_to = 0  # how much of `shown` was already printed in plain mode
+        self._live: Live | None = None
+
+    def write(self, text: str) -> None:
+        self.pending += text
+        cut = max(self.pending.rfind(c) for c in " \n\t")
+        if cut >= 0:
+            self.shown += self.pending[:cut + 1]
+            self.pending = self.pending[cut + 1:]
+            self._show()
+
+    def flush(self) -> None:
+        if self.pending:
+            self.shown += self.pending
+            self.pending = ""
+        self._show()
+        self._stop()
+
+    def _show(self) -> None:
+        """Show the text accumulated so far: plain print() first, then through a Live Markdown display."""
+        if not self.shown:
+            return
+        if self._live is not None:
+            self._live.update(Markdown(linkify_markdown(self.shown), justify="left"), refresh=True)
+            return
+        if not _is_markdown(self.shown):
+            print(linkify(self.shown[self._shown_to:]), end="", flush=True)
+            self._shown_to = len(self.shown)
+            return
+        # Markdown appeared: the whole block is rendered by rich from here on. Whatever was already
+        # printed in plain mode is erased first (the cursor moves back over it), so the Live display
+        # owns the block and redraws it in place -- no plain text left above the formatted answer.
+        already = self.shown[:self._shown_to]
+        if already:
+            sys.stdout.write(f"\033[{already.count(chr(10)) + 1}A\033[J")
+            sys.stdout.flush()
+        self._shown_to = 0
+        self._live = Live(console=console, auto_refresh=True, transient=False, redirect_stdout=False)
+        self._live.start()
+        self._live.update(Markdown(linkify_markdown(self.shown), justify="left"), refresh=True)
+
+    def _stop(self) -> None:
+        if self._live is not None:
+            self._live.stop()
+            self._live = None
 
 
 def pending_input() -> bool:
@@ -201,7 +290,7 @@ PANEL_STYLES = {"change": "bold yellow", "danger": "bold red", "network": "bold 
 
 class TerminalUI(UI):
     def __init__(self) -> None:
-        self._out: LinkedPrinter | None = None
+        self._out: MarkdownPrinter | None = None
 
     def status(self, text: str) -> None:
         print(f"\033[2m{text}\033[0m", flush=True)
@@ -276,7 +365,7 @@ class TerminalUI(UI):
     def assistant_start(self) -> None:
         if self._out is not None:  # another text block of the same answer (web search citations split it): keep the words still buffered, no new label
             return
-        self._out = LinkedPrinter()
+        self._out = MarkdownPrinter()
         self._labelled = True
         print(f"\n\033[1;34m{provider_label()}:\033[0m ", end="", flush=True)
 
@@ -288,7 +377,7 @@ class TerminalUI(UI):
 
     def assistant_text(self, text: str) -> None:
         if self._out is None:
-            self._out = LinkedPrinter()
+            self._out = MarkdownPrinter()
         self._out.write(text)
 
     def _flush(self) -> None:
