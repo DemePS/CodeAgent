@@ -20,6 +20,8 @@ from rich.console import Console
 from rich.live import Live
 from rich.markdown import Markdown
 from rich.panel import Panel
+from rich.segment import Segment
+from rich.style import Style
 from rich.syntax import Syntax
 from rich.table import Table
 from rich.text import Text
@@ -152,6 +154,61 @@ def linkify_markdown(text: str) -> str:
     return _file_refs(text, lambda p, line, label: f"[{label}]({file_url(p, line)})")
 
 
+class _NoPad:
+    """Renderable wrapper stripping the trailing spaces `rich.markdown.Markdown` pads every line with.
+
+    `Markdown` renders its blocks through `Text(justify="left")`, and `Lines.justify` calls
+    `text.truncate(width, pad=True)`: every line comes out filled to the column width. In a terminal
+    that is invisible, but over `Live` each redraw rewrites the whole line, so the spaces make the
+    answer look padded on the right.
+    """
+
+    def __init__(self, renderable) -> None:
+        self.renderable = renderable
+
+    def __rich_console__(self, console, options):
+        for line in console.render_lines(self.renderable, options, pad=False):
+            # Strip the trailing spaces while keeping every segment's style: drop whole trailing
+            # segments that are only spaces, then rstrip the last remaining one.
+            while line and not line[-1].text.strip():
+                line = line[:-1]
+            out = list(line)
+            if out:
+                out[-1] = Segment(out[-1].text.rstrip(), out[-1].style)
+            yield from out
+            yield Segment("\n")
+
+
+class _Labeled:
+    """`_NoPad` plus the provider label: first line prefixed by it, the following ones falling back to
+    column 0 (no indent under the label).
+
+    A `Table.grid` was what padded the answer: it fills every cell to the column's width
+    (`Segment.set_shape`), so the trailing spaces came back even after the Markdown was rstripped.
+    Prefixing by hand keeps the label on the answer's first line without ever stretching a line, and
+    lets the wrapped lines drop back to the left edge instead of lining up under the answer text.
+    """
+
+    def __init__(self, label: str, renderable) -> None:
+        self.label = label
+        self.renderable = renderable
+
+    def __rich_console__(self, console, options):
+        inner = options.update(width=max(1, options.max_width - len(self.label)))
+        first = True
+        for line in console.render_lines(self.renderable, inner, pad=False):
+            while line and not line[-1].text.strip():
+                line = line[:-1]
+            out = list(line)
+            if out:
+                out[-1] = Segment(out[-1].text.rstrip(), out[-1].style)
+            if first:
+                yield Segment(self.label, Style(bold=True, color="blue"))
+                first = False
+            yield from out
+            yield Segment("\n")
+
+
 class MarkdownPrinter:
     """Re-renders the streamed answer through `rich.markdown.Markdown`, redrawn live as it arrives.
 
@@ -170,7 +227,8 @@ class MarkdownPrinter:
     rich renderable (as `linkify()` makes) is what gets garbled instead.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, label: str = "") -> None:
+        self.label = label  # the provider label (provider_label()), drawn on the answer's first row inside the Live so it survives redraws
         self.pending = ""  # text of the current word not yet shown
         self.shown = ""    # everything shown so far in this answer
         self._live = Live(console=console, auto_refresh=False, transient=False)
@@ -192,7 +250,14 @@ class MarkdownPrinter:
         self._live.stop()
 
     def _render(self) -> None:
-        self._live.update(Markdown(linkify_markdown(self.shown), justify="left"), refresh=True)
+        # The label is part of the renderable, not something printed before the Live started: a Live
+        # repaints from column 0 of the row the cursor is on, so a label printed with print() would be
+        # overwritten by the first chunk of the answer instead of sitting next to it.
+        body = _NoPad(Markdown(linkify_markdown(self.shown), justify="left"))
+        if not self.label:
+            self._live.update(body, refresh=True)
+            return
+        self._live.update(_Labeled(self.label + " ", body), refresh=True)
 
 
 def pending_input() -> bool:
@@ -320,9 +385,9 @@ class TerminalUI(UI):
     def assistant_start(self) -> None:
         if self._out is not None:  # another text block of the same answer (web search citations split it): keep the words still buffered, no new label
             return
-        self._out = MarkdownPrinter()
+        self._out = MarkdownPrinter(label=f"{provider_label()}:")
         self._labelled = True
-        print(f"\n\033[1;34m{provider_label()}:\033[0m ", end="", flush=True)
+        print(flush=True)  # a blank line before the answer; the label itself is drawn by the printer
 
     def _label_turn(self) -> None:
         """A model turn that opens with thinking or a tool call (no words first) still starts under the label."""
@@ -332,7 +397,7 @@ class TerminalUI(UI):
 
     def assistant_text(self, text: str) -> None:
         if self._out is None:
-            self._out = MarkdownPrinter()
+            self._out = MarkdownPrinter(label=f"{provider_label()}:")
         self._out.write(text)
 
     def _flush(self) -> None:

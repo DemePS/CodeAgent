@@ -11,3 +11,7 @@ tomodify
 top.txt
 scripts/prompt_for_claude_code.md
 test.txt
+.~lock.*#
+data-engineering-zoomcamp/
+openai-agents-python/
+MediRapport/

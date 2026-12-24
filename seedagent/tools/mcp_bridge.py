@@ -11,6 +11,7 @@ import asyncio
 import atexit
 import contextlib
 import logging
+import sys
 import threading
 
 from mcp import ClientSession, StdioServerParameters, types
@@ -32,6 +33,14 @@ _SHUTDOWN_GRACE_SECONDS = 10
 
 _loop: asyncio.AbstractEventLoop | None = None
 _loop_lock = threading.Lock()
+_shutting_down_flag = False  # set by the atexit hook below: the interpreter is tearing down
+
+
+def _shutting_down() -> bool:
+    """True while the interpreter is exiting: an asyncio loop can no longer schedule work."""
+    return _shutting_down_flag or sys.is_finalizing()
+
+
 _sessions: dict[str, ClientSession] = {}  # server name -> its live session, kept open for the process
 _connected: set[str] = set()  # server names already connected and registered (connect_configured_servers is idempotent)
 
@@ -222,6 +231,14 @@ def connect_configured_servers(configs: dict[str, dict]) -> list[str]:
 
 def close_all() -> None:
     """Close every MCP session and its transport (process exit; also used by tests)."""
+    if _shutting_down():
+        # Interpreter shutdown: the bridge loop's default executor is already gone, so scheduling
+        # _stop_one there raises "cannot schedule new futures after shutdown". The daemon thread and
+        # the server processes die with the interpreter anyway; just forget the bookkeeping.
+        _tasks.clear()
+        _sessions.clear()
+        _connected.clear()
+        return
     for name in list(_connected):
         entry = _tasks.pop(name, None)
         if entry is not None:
@@ -234,4 +251,12 @@ def close_all() -> None:
     _connected.clear()
 
 
-atexit.register(close_all)
+def _atexit_close_all() -> None:
+    """The interpreter is going: mark it before touching the loop (atexit runs before the executor
+    is shut down, so the flag is what tells close_all not to schedule anything)."""
+    global _shutting_down_flag
+    _shutting_down_flag = True
+    close_all()
+
+
+atexit.register(_atexit_close_all)
