@@ -291,7 +291,14 @@ def discard_pending_input() -> None:
 
 
 def read_text(prompt: str) -> str:
-    """Read one message, which may be several lines: a paste, or a block between \"\"\" lines."""
+    """Read one message, which may be several lines: a paste, or a block between \"\"\" lines.
+
+    Starts by dropping whatever is already waiting on stdin (discard_pending_input): a key pressed, or
+    text pasted, while the previous answer was still streaming otherwise sits there and becomes part of
+    this prompt's answer the moment it is called -- cli.py's "You:" prompt calls this directly and never
+    discarded on its own, so a long, output-heavy answer left this exact gap.
+    """
+    discard_pending_input()
     first = input(prompt)
     if first.strip() == '"""':
         lines = []

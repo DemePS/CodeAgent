@@ -5,10 +5,10 @@ import socket
 
 import pytest
 
-from seedagent import state
+from seedagent import state, ui as ui_module
 from seedagent.common import ToolError
 from seedagent.tools import network
-from seedagent.ui import TerminalUI
+from seedagent.ui import TerminalUI, read_text
 
 
 def test_download_refuses_metadata_and_non_http(workspace):
@@ -56,6 +56,35 @@ def test_terminal_renders_diff_and_cells(capsys, tmp_path):
     assert "-a" in out and "+b" in out  # the diff body itself, now rendered by rich (a Syntax block in a Panel)
     assert "Modify workbook costs.xlsx (1 cell(s))" in out
     assert "Costs!B2" in out and "(empty)" in out and "12" in out and "[0.00]" in out
+
+
+def test_read_text_discards_stray_input_before_reading(monkeypatch):
+    """A key pressed (or a line pasted) while the previous answer was still streaming must not leak
+    into the next "You:" prompt: read_text() has to drop it first, not read it as part of the answer."""
+    calls = []
+    monkeypatch.setattr(ui_module, "discard_pending_input", lambda: calls.append("discard"))
+    monkeypatch.setattr(ui_module, "pending_input", lambda: False)
+    monkeypatch.setattr(builtins, "input", lambda prompt="": (calls.append(f"input({prompt!r})"), "hello")[1])
+    assert read_text("You: ") == "hello"
+    assert calls == ["discard", "input('You: ')"]  # discarded before the prompt's own input() call
+
+
+def test_read_text_still_collects_a_multiline_paste(monkeypatch):
+    """discard_pending_input() only drops what was there before the prompt started: a paste that
+    arrives once the prompt is up (pending_input() turning true after the first line) is still read in full."""
+    monkeypatch.setattr(ui_module, "discard_pending_input", lambda: None)
+    pending = iter([True, True, False])
+    monkeypatch.setattr(ui_module, "pending_input", lambda: next(pending))
+    lines = iter(["first", "second", "third"])
+    monkeypatch.setattr(builtins, "input", lambda prompt="": next(lines))
+    assert read_text("You: ") == "first\nsecond\nthird"
+
+
+def test_read_text_reads_a_triple_quote_block(monkeypatch):
+    monkeypatch.setattr(ui_module, "discard_pending_input", lambda: None)
+    lines = iter(['"""', "line one", "line two", '"""'])
+    monkeypatch.setattr(builtins, "input", lambda prompt="": next(lines))
+    assert read_text("You: ") == "line one\nline two"
 
 
 def test_the_package_imports_without_a_console():
