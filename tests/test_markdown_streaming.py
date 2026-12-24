@@ -26,7 +26,10 @@ def terminal(monkeypatch, tmp_path):
     monkeypatch.setattr(state, "cwd", tmp_path)
     monkeypatch.setattr(ui, "LINKS_ENABLED", True)
     buf = Tty()
-    monkeypatch.setattr(ui, "console", Console(markup=False, highlight=False, file=buf, force_terminal=True, width=80))
+    # legacy_windows=False: force the modern-terminal rendering path (OSC 8 hyperlinks) regardless of
+    # the OS running the test -- rich otherwise falls back to a styled-text link on an actual Windows
+    # console, which these tests are not about.
+    monkeypatch.setattr(ui, "console", Console(markup=False, highlight=False, file=buf, force_terminal=True, legacy_windows=False, width=80))
     return ui.TerminalUI(), buf
 
 
@@ -44,7 +47,9 @@ def test_markdown_and_a_path_link_are_rendered_by_rich(terminal):
 
 def test_linkify_markdown_writes_a_markdown_link_not_an_escape(terminal, tmp_path):
     out = ui.linkify_markdown("see app.py:2 now")
-    assert out == f"see [app.py:2](vscode://file{tmp_path.as_posix()}/app.py:2) now"
+    posix = tmp_path.as_posix()
+    slash = "" if posix.startswith("/") else "/"  # a Windows path (C:/...) needs the leading slash a POSIX one already has
+    assert out == f"see [app.py:2](vscode://file{slash}{posix}/app.py:2) now"
     assert "\x1b" not in out
     assert ui.linkify("see app.py:2 now").startswith("see \x1b]8;;")
     assert ui.linkify_markdown("no file here") == "no file here"  # not a workspace file
