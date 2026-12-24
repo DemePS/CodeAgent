@@ -52,8 +52,10 @@ def test_terminal_renders_diff_and_cells(capsys, tmp_path):
     ui.diff("Modify", "app.py", tmp_path / "app.py", 2, ["--- a/app.py", "+++ b/app.py", "@@ -1 +1 @@", "-a", "+b"])
     ui.cell_changes("Modify workbook costs.xlsx (1 cell(s))", [("Costs!B2", "", "12", "0.00")], 0)
     out = capsys.readouterr().out
-    assert "=== Modify \x1b[0mapp.py:2" in out and "\x1b[32m+b\x1b[0m" in out
-    assert "Costs!B2" in out and "(empty)" in out and "[0.00]" in out
+    assert "=== Modify \x1b[0mapp.py:2" in out  # the header keeps its own print(): it can carry an OSC 8 link
+    assert "-a" in out and "+b" in out  # the diff body itself, now rendered by rich (a Syntax block in a Panel)
+    assert "Modify workbook costs.xlsx (1 cell(s))" in out
+    assert "Costs!B2" in out and "(empty)" in out and "12" in out and "[0.00]" in out
 
 
 def test_the_package_imports_without_a_console():

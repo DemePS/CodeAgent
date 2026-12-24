@@ -1,8 +1,9 @@
 """How the agent talks to the person: the UI interface, and its terminal implementation.
 
 The core (loop, tools, safety rules) never prints or reads input itself; it calls `state.ui`.
-TerminalUI renders to a terminal (colors, clickable `path:line` links, paste-safe prompts); the
-desktop app provides another implementation that sends the same calls to its window.
+TerminalUI renders to a terminal (clickable `path:line` links, paste-safe prompts, streamed text all
+in plain print()+ANSI; panels, diffs and cell-change tables through `rich`); the desktop app provides
+another implementation that sends the same calls to its window.
 """
 
 from __future__ import annotations
@@ -14,8 +15,20 @@ import sys
 import time
 from pathlib import Path
 
+from rich.box import ROUNDED
+from rich.console import Console
+from rich.panel import Panel
+from rich.syntax import Syntax
+from rich.table import Table
+from rich.text import Text
+
 from . import state
 from .config import EDITOR, FILE_REF, LINKS_ENABLED, provider_label
+
+# markup=False, highlight=False: titles, diff targets and cell values are arbitrary text (file names,
+# spreadsheet content), never markup we write ourselves -- a stray "[0.00]" or "[my-branch]" must print
+# literally, not be parsed as a style tag (and silently dropped if the tag is not a real style).
+console = Console(markup=False, highlight=False)
 
 
 class UI:
@@ -138,22 +151,6 @@ class LinkedPrinter:
             self.pending = ""
 
 
-def colorize_diff(diff_lines: list[str]) -> str:
-    out = []
-    for line in diff_lines:
-        if line.startswith(("+++", "---")):
-            out.append(f"\033[1m{line}\033[0m")
-        elif line.startswith("+"):
-            out.append(f"\033[32m{line}\033[0m")
-        elif line.startswith("-"):
-            out.append(f"\033[31m{line}\033[0m")
-        elif line.startswith("@@"):
-            out.append(f"\033[36m{line}\033[0m")
-        else:
-            out.append(line)
-    return "\n".join(out)
-
-
 def pending_input() -> bool:
     """True when more typed or pasted input is already waiting (a multi-line paste arrives at once)."""
     if not sys.stdin.isatty():
@@ -199,6 +196,7 @@ def read_text(prompt: str) -> str:
 
 
 TONES = {"change": "1;33", "danger": "1;31", "network": "1;35", "run": "1;33", "question": "1;35"}
+PANEL_STYLES = {"change": "bold yellow", "danger": "bold red", "network": "bold magenta", "run": "bold yellow"}
 
 
 class TerminalUI(UI):
@@ -227,23 +225,32 @@ class TerminalUI(UI):
         if tone == "question":
             print(f"\n\033[{TONES[tone]}m[agent asks]\033[0m {linkify(title)}")
             return
-        print(f"\n\033[{TONES.get(tone, '1;33')}m=== {title} ===\033[0m")
-        for line in lines:
-            print(line if tone == "run" else f"  {line}")
+        body = Text("\n".join(lines))
+        console.print(Panel(body, title=Text(title), title_align="left", border_style=PANEL_STYLES.get(tone, "bold yellow")))
 
     def diff(self, action: str, name: str, path: Path, first_line: int, diff_lines: list[str]) -> None:
+        # The header keeps its own print() call, unchanged: `target` can carry an OSC 8 terminal hyperlink
+        # (see file_link()), and rich's renderables don't know that escape sequence -- routing it through
+        # them garbles the link into visible junk instead of a clickable path:line.
         target = file_link(path, first_line, f"{name}:{first_line}") if action == "Modify" else name
         print(f"\n\033[1;33m=== {action} \033[0m{target}\033[1;33m ===\033[0m")
-        print(colorize_diff(diff_lines))
+        body = Syntax("\n".join(diff_lines), "diff", theme="ansi_dark", background_color="default", word_wrap=True)
+        console.print(Panel(body, border_style="bold yellow"))
 
     def cell_changes(self, title: str, rows, more: int) -> None:
-        print(f"\n\033[1;33m=== {title} ===\033[0m")
+        table = Table(title=Text(title), title_justify="left", header_style="bold", border_style="dim", box=ROUNDED)
+        table.add_column("Cell", justify="right")
+        table.add_column("Old")
+        table.add_column("")
+        table.add_column("New")
+        table.add_column("Format", style="dim")
         for cell_ref, old, new, fmt in rows:
-            old_part = f"\033[31m{old}\033[0m" if old else "\033[2m(empty)\033[0m"
-            new_part = f"\033[32m{new}\033[0m" if new else "\033[2m(empty)\033[0m"
-            print(f"  {cell_ref:>16}  {old_part} -> {new_part}" + (f"  \033[2m[{fmt}]\033[0m" if fmt else ""))
+            old_part = Text(old, style="red") if old else Text("(empty)", style="dim")
+            new_part = Text(new, style="green") if new else Text("(empty)", style="dim")
+            table.add_row(Text(cell_ref), old_part, "->", new_part, Text(f"[{fmt}]") if fmt else "")
+        console.print(table)
         if more:
-            print(f"  ... and {more} more cell(s)")
+            console.print(f"  ... and {more} more cell(s)", style="dim")
 
     def confirm(self, question: str, choices: tuple[str, ...] = ("yes", "no")) -> str:
         """[y]es / [n]o style prompt; anything typed or pasted before it appeared is ignored."""
