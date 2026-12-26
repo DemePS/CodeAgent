@@ -11,11 +11,11 @@ a library of PDFs...).
 pip install seedagent
 ```
 
-Or from a clone of this repository: `uv sync` installs the package and the `coding-agent` command in `.venv` (`uv run coding-agent`), and
+Or from a clone of this repository: `uv sync` installs the package and the `seedagent` command in `.venv` (`uv run seedagent`), and
 `uv sync --all-extras` adds the browser and the Excel backend. An application built on it just runs `uv sync` too: its own `pyproject.toml`
 and `uv.lock` say which version of the engine to fetch.
 
-The package `seedagent` installs the `seedagent` Python package and the `coding-agent` command (also available as `seedagent`).
+The package `seedagent` installs the `seedagent` Python package and the `seedagent` command (its former name, `coding-agent`, still works).
 Python 3.10 or later; Windows, macOS and Linux.
 
 ## Configure
@@ -54,7 +54,7 @@ Models: `claude-sonnet-5` (the default, $2/$10 per million input/output tokens),
 no thinking field at all on `claude-fable-*` (its thinking cannot be turned off). On Foundry the model is a deployment name, so `off` may guess
 wrong: name `between_tools` or `disabled` yourself. `between_tools` does not work with effort `xhigh` or `max`, and `claude-haiku-*` has no effort
 setting (none is sent). A value that is not allowed is explained, never replaced. An application can also call `configure(effort=...)`.
-`coding-agent --check` shows the thinking and effort it sends. `example.env` lists every variable the agent reads: copy it to `.env`.
+`seedagent --check` shows the thinking and effort it sends. `example.env` lists every variable the agent reads: copy it to `.env`.
 
 A Foundry endpoint always wins: with `ANTHROPIC_FOUNDRY_ENDPOINT` set, the agent uses Foundry even if
 `ANTHROPIC_API_KEY` is also set.
@@ -65,12 +65,12 @@ DeepSeek offers an Anthropic-compatible API (`https://api.deepseek.com/anthropic
 DeepSeek model. Set `DEEPSEEK_API_KEY` (and nothing else: no `ANTHROPIC_API_KEY`, no Foundry endpoint), or `CODEAGENT_PROVIDER=deepseek` to
 choose it over them. `CODEAGENT_PROVIDER=claude` does the opposite: Claude (Anthropic's API or Foundry) is used even when a DeepSeek key is set. The model is `deepseek-flash` by default; `ANTHROPIC_MODEL=deepseek-v4-pro` selects the larger one. Setting
 `ANTHROPIC_API_KEY` to a DeepSeek key with `ANTHROPIC_BASE_URL=https://api.deepseek.com/anthropic` also works and is recognised.
-`coding-agent --check` tests the connection.
+`seedagent --check` tests the connection.
 
 What DeepSeek does not take, and what the agent does about it: not Anthropic's *server-side* `web_search` tool (DeepSeek's API refuses it),
 so on DeepSeek `web_search` is ours instead: the same name, an ordinary tool the model calls with keywords, answered by DeepSeek's own
 Search API (`DEEPSEEK_API_KEY`, same key, $0.75 per 1,000 searches, at most `AGENT_WEB_SEARCHES_PER_TURN`=4 per question -- `AGENT_WEB_SEARCH=off`
-still turns all searching off, and `coding-agent --check` shows `Web search: deepseek`). No `cache_control`
+still turns all searching off, and `seedagent --check` shows `Web search: deepseek`). No `cache_control`
 (DeepSeek caches by itself); no PDF `document` blocks, so `read_pdf` sends pages as rendered images instead (pypdfium2) and scans are read
 by OCR or by looking at the page; thinking is sent as `disabled` for `CODEAGENT_THINKING=off`. `deepseek-flash` looks at images;
 `deepseek-v4-pro` does not (it answers "unsupported image"): the tools that return an image are then not offered and `read_pdf` has no visual
@@ -82,12 +82,12 @@ environment variable: `configure(api_key=..., model=...)`.
 ## Use it in the terminal
 
 ```bash
-coding-agent -d path/to/project "Add input validation to the CLI"
-coding-agent -d path/to/project            # interactive
-coding-agent -d path/to/project -r         # resume the last conversation
-coding-agent -d path/to/project --read D:/docs --read //server/share   # also read (never write) other folders
-coding-agent --check                      # Claude not answering? test each step of a call
-coding-agent --help
+seedagent -d path/to/project "Add input validation to the CLI"
+seedagent -d path/to/project            # interactive
+seedagent -d path/to/project -r         # resume the last conversation
+seedagent -d path/to/project --read D:/docs --read //server/share   # also read (never write) other folders
+seedagent --check                      # Claude not answering? test each step of a call
+seedagent --help
 ```
 
 In the interactive mode, the up arrow at the `You:` prompt recalls earlier questions, also from earlier
@@ -191,10 +191,10 @@ the agent stays synchronous.
   text read happened in the conversation, to check what a scan or a table really shows; names, dates and amounts taken from a scan should be
   checked that way. A model that cannot see images gets no visual mode.
 - Scanned pages are read by **OCR** (tesseract and its language packs must be installed); the text is kept in `AGENT_OCR_DIR` so a page is
-  read once. `coding-agent --ocr PDF...` does it ahead of time.
+  read once. `seedagent --ocr PDF...` does it ahead of time.
 - `search_library` searches a library of PDFs, Word and PowerPoint files and text files (the read-only folders and the project) through a full-text index
   (SQLite FTS5; alternatives with `a | b | c`, ranked by the words found). Files that are new or changed are indexed on the way, up to a
-  size; bigger ones, and a first indexing with OCR, are done once with `coding-agent --index FOLDER...` (`AGENT_INDEX_DIR` moves the index).
+  size; bigger ones, and a first indexing with OCR, are done once with `seedagent --index FOLDER...` (`AGENT_INDEX_DIR` moves the index).
 - `read_word` (.docx: paragraphs and tables) and `read_powerpoint` (.pptx: slides and speaker notes) read the text only, with no extra
   dependency; a long document is read in parts with `start`, a slide alone with `slide`. Both are in the search index (a slide is a page; a
   Word file is cut in blocks, located by character). A picture inside is not read.
@@ -206,7 +206,7 @@ the agent stays synchronous.
 and its links, buttons and fields with numbers. The agent goes through a site with `web_click 3` and
 `web_type 5 "weather paris" submit`, reads long pages with `web_page`, goes back with `web_back`, sees
 the page with `web_look` and ends with `web_close`. It needs Playwright and a browser, like
-`screenshot_page` (`uv sync --extra browser`, then `playwright install chromium`; `coding-agent
+`screenshot_page` (`uv sync --extra browser`, then `playwright install chromium`; `seedagent
 --check-browser` tests it).
 
 What keeps it safe (in the tools, not only in the prompt):
@@ -218,7 +218,7 @@ What keeps it safe (in the tools, not only in the prompt):
 - It never types into password, sign-in or payment fields. When a site needs you signed in, `web_sign_in` opens
   a visible window where you type the password yourself; the agent never sees it and keeps only the session
   (cookies) of that site, for 30 days (`AGENT_WEB_SESSION_DAYS`), in `~/.coding-agent/web-sessions` (owner-only
-  files). `coding-agent --forget-logins` deletes them (`--forget-logins SITE` for one). A saved session is as
+  files). `seedagent --forget-logins` deletes them (`--forget-logins SITE` for one). A saved session is as
   good as a password until it expires: keep it for sites you are comfortable with.
 - A form that sends data (POST), by a button or by pressing Enter, shows what it sends and asks first.
 - Downloads are blocked, metadata addresses are refused, and nothing is kept on disk (apart from sign-ins you made with `web_sign_in`): cookies and
@@ -290,7 +290,7 @@ refused in applications that restrict edits (chosen sheets, protected formulas, 
 ## What stays on your machine
 
 Everything is in `~/.coding-agent` (`$HOME`, or your user folder on Windows), cleaned automatically
-(`seedagent/cleanup.py`): once per process, at the start of `coding-agent` and the first time an application
+(`seedagent/cleanup.py`): once per process, at the start of `seedagent` and the first time an application
 opens a project (`session.open_project`). `AGENT_CLEANUP=off` switches that off; an application that runs for
 weeks (a server) can call `seedagent.cleanup.run()` itself, daily (a call counts as the run):
 
@@ -305,11 +305,11 @@ weeks (a server) can call `seedagent.cleanup.run()` itself, daily (a call counts
 For developers, to see and delete what the agent remembers:
 
 ```bash
-coding-agent --memories              # every project's memory: name, last used, size, notes
-coding-agent --memories myapp        # one project's notes, in full
-coding-agent --forget myapp          # delete one project's memory (asks first)
-coding-agent --forget . -d path      # the memory of that project folder
-coding-agent --forget all            # delete every project's memory (asks first)
+seedagent --memories              # every project's memory: name, last used, size, notes
+seedagent --memories myapp        # one project's notes, in full
+seedagent --forget myapp          # delete one project's memory (asks first)
+seedagent --forget . -d path      # the memory of that project folder
+seedagent --forget all            # delete every project's memory (asks first)
 ```
 
 ## Development
