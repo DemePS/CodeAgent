@@ -170,7 +170,7 @@ the agent stays synchronous.
 
 ## Tools
 
-45 tools; an application offers the subset it wants (`session.open_project(tools=[...])`).
+48 tools; an application offers the subset it wants (`session.open_project(tools=[...])`).
 
 | Group | Tools |
 |---|---|
@@ -179,8 +179,8 @@ the agent stays synchronous.
 | Excel | `read_excel`, `edit_excel`, `view_excel`, `format_excel`, `add_chart`, `add_table`, `add_pivot_table`, `restore_backup`, `run_python_excel` |
 | Web | `web_search`, `web_open`, `web_click`, `web_type`, `web_back`, `web_page`, `web_look`, `screenshot_page`, `web_sign_in`, `web_set_token`, `web_close`, `download_file` |
 | Mail and SMS | `mail_login`, `mail_draft`, `send_mail`, `send_sms` |
-| Code | `run_python` (sandboxed), `git` (read-only), `clone_repo` |
-| Other | `load_skill`, `ask_human` |
+| Code | `run_python` (sandboxed), `git` (read-only), `clone_repo`, `run_uv`, `run_az` |
+| Other | `load_skill`, `ask_human`, `open_file` |
 
 `read_file` reads UTF-8 and, failing that, Windows-1252 (the usual export of Excel and French accounting software; the result says so).
 `grep` cuts a matching line at 300 characters and bounds its whole result, so a minified file cannot flood the conversation.
