@@ -1,6 +1,7 @@
 """configure(): a key and model chosen while the program runs (a host application's Settings screen)."""
 
 import ast
+import os
 import queue
 from pathlib import Path
 
@@ -253,3 +254,25 @@ def test_check_reports_a_bad_setting_as_failed(env, tmp_path, monkeypatch):
     assert diagnose.run_check(print=lambda *a, **k: lines.append(" ".join(map(str, a)))) is False
     text = "\n".join(lines)
     assert "FAILED" in text and "CODEAGENT_THINKING must be one of" in text and "Traceback" not in text
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "utf-8-sig", "utf-16", "utf-32"])
+def test_env_file_loads_whatever_encoding_it_was_saved_in(env, tmp_path, encoding):
+    """PowerShell's `>` / Out-File writes UTF-16 (with a BOM) by default on Windows -- not valid UTF-8,
+    so a naive load_dotenv(path) crashes with a UnicodeDecodeError on the file's very first byte."""
+    envfile = tmp_path / ".env"
+    envfile.write_bytes(f"DEEPSEEK_API_KEY={encoding}\n".encode(encoding))
+    try:
+        config._load_env_file(envfile)
+        assert os.environ.get("DEEPSEEK_API_KEY") == encoding
+    finally:
+        # load_dotenv sets this straight in os.environ, which monkeypatch never saw (the `env` fixture's
+        # delenv of an already-absent name records nothing to undo, so monkeypatch.delenv here would only
+        # restore the very value this test just leaked): drop it directly so it cannot reach a later test.
+        os.environ.pop("DEEPSEEK_API_KEY", None)
+
+
+def test_env_file_missing_or_empty_path_is_a_no_op(env, tmp_path):
+    config._load_env_file(tmp_path / "does-not-exist.env")  # must not raise
+    config._load_env_file("")
+    assert os.environ.get("DEEPSEEK_API_KEY") is None

@@ -1,5 +1,6 @@
 """Configuration: environment variables (or a .env file), limits, paths and the Claude client."""
 
+import codecs
 import os
 import re
 import shutil
@@ -10,11 +11,36 @@ from pathlib import Path
 from anthropic import Anthropic, AnthropicFoundry
 from dotenv import find_dotenv, load_dotenv
 
+
+def _env_file_encoding(path: Path) -> str:
+    """The text encoding a .env file was saved in, going by its BOM (default utf-8, python-dotenv's own
+    default). A person on Windows who creates the file with `> .env` or `Out-File` in PowerShell (not
+    `-Encoding utf8`) gets UTF-16 -- not valid UTF-8, so load_dotenv would otherwise crash with a
+    UnicodeDecodeError on the file's very first byte."""
+    try:
+        head = path.open("rb").read(4)
+    except OSError:
+        return "utf-8"
+    if head[:4] in (codecs.BOM_UTF32_LE, codecs.BOM_UTF32_BE):
+        return "utf-32"  # auto-detects LE/BE from the BOM and strips it
+    if head[:2] in (codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE):
+        return "utf-16"  # same, for the two-byte BOM
+    if head[:3] == codecs.BOM_UTF8:
+        return "utf-8-sig"  # plain "utf-8" would decode the BOM into a stray leading \ufeff character
+    return "utf-8"
+
+
+def _load_env_file(path) -> None:
+    """load_dotenv(path), in whatever encoding that file was actually saved in."""
+    path = Path(path) if path else None
+    load_dotenv(path, encoding=_env_file_encoding(path) if path and path.is_file() else "utf-8")
+
+
 # Before reading any configuration below: the environment, then a .env in the folder you run from (or
 # a folder above it), then ~/.coding-agent/.env -- a setting found first wins. usecwd: without it,
 # python-dotenv searches from where this package is installed, not from where you run the agent.
-load_dotenv(find_dotenv(usecwd=True))
-load_dotenv((Path(os.environ["HOME"]).expanduser() if os.environ.get("HOME") else Path.home()) / ".coding-agent" / ".env")
+_load_env_file(find_dotenv(usecwd=True))
+_load_env_file((Path(os.environ["HOME"]).expanduser() if os.environ.get("HOME") else Path.home()) / ".coding-agent" / ".env")
 
 
 DEFAULT_MODEL = "claude-sonnet-5"
