@@ -9,7 +9,7 @@ from __future__ import annotations
 import os
 import time
 
-from .config import SettingError, _get_client, get_model, provider_label, thinking_options, uses_anthropic_api
+from .config import SettingError, _get_client, get_model, provider_label, thinking_options, uses_anthropic_api, uses_openai_compat
 from .errors import connection_summary, describe
 
 TIME_LIMIT_SECONDS = 90
@@ -20,7 +20,7 @@ def _explain(error: BaseException) -> str:
 
 
 def _sign_in() -> None:
-    if uses_anthropic_api() or os.environ.get("ANTHROPIC_FOUNDRY_API_KEY"):
+    if uses_anthropic_api() or uses_openai_compat() or os.environ.get("ANTHROPIC_FOUNDRY_API_KEY"):
         return
     from .signin import SignIn
     SignIn().get_token(os.environ.get("TOKEN_SCOPE", "https://ai.azure.com/.default"))

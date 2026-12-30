@@ -19,7 +19,7 @@ from pathlib import Path
 
 from .. import backups, state
 from ..common import ToolError, display, is_protected, rel_name
-from ..config import EXCEL_VIEW_MAX_CELLS, MAX_IMAGE_BYTES, PDF_MAX_VISUAL_PAGES, uses_deepseek
+from ..config import EXCEL_VIEW_MAX_CELLS, MAX_IMAGE_BYTES, PDF_MAX_VISUAL_PAGES, uses_deepseek, uses_openai_compat
 from .documents import (
     excel_backend,
     excel_path,
@@ -86,7 +86,7 @@ def pdf_block(data: bytes, title: str) -> list:
 
     reader = PdfReader(io.BytesIO(data))
     count = len(reader.pages)
-    if uses_deepseek():  # images only: render the first pages to pictures
+    if uses_deepseek() or uses_openai_compat():  # images only: render the first pages to pictures
         shown = min(count, PDF_MAX_VISUAL_PAGES)
         with tempfile.TemporaryDirectory() as folder:
             pdf = Path(folder) / "sheet.pdf"

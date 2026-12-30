@@ -33,6 +33,7 @@ from ..config import (
     PDF_MAX_VISUAL_PAGES,
     model_sees_images,
     uses_deepseek,
+    uses_openai_compat,
 )
 
 # --- Seeing pages and images --------------------------------------------------------------------------
@@ -141,8 +142,8 @@ def tool_read_pdf(path: str, pages: str | None = None, mode: str = "text") -> li
     if len(selected) > PDF_MAX_VISUAL_PAGES:
         raise ToolError(f"{path} has {count} pages; read at most {PDF_MAX_VISUAL_PAGES} at a time in visual mode "
                         f"(e.g. pages='1-{PDF_MAX_VISUAL_PAGES}'), or use mode='text' to skim all of it first.")
-    if uses_deepseek():
-        # DeepSeek takes image blocks but not PDF document blocks: render the pages and send images.
+    if uses_deepseek() or uses_openai_compat():
+        # Neither takes PDF document blocks, only image blocks: render the pages and send images.
         rendered = render_pdf_pages(p, selected)
         note = label + (" (each page below is a picture; page numbers restart at 1)"
                         if len(selected) != count else " (each page below is a picture)")

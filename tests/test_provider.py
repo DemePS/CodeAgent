@@ -16,7 +16,8 @@ FOUNDRY = "https://x.services.ai.azure.com/anthropic"
 @pytest.fixture
 def env(monkeypatch):
     for name in ("ANTHROPIC_FOUNDRY_ENDPOINT", "ANTHROPIC_FOUNDRY_API_KEY", "ANTHROPIC_FOUNDRY_DEPLOYMENT",
-                 "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL", "CODEAGENT_PROVIDER", "DEEPSEEK_API_KEY"):
+                 "ANTHROPIC_API_KEY", "ANTHROPIC_MODEL", "CODEAGENT_PROVIDER", "DEEPSEEK_API_KEY",
+                 "OPENAI_API_KEY", "OPENAI_BASE_URL"):
         monkeypatch.delenv(name, raising=False)
     config.clear()
     yield monkeypatch
@@ -179,5 +180,75 @@ def test_the_provider_setting_claude_never_uses_deepseek(deepseek_env):
 
 def test_an_unknown_provider_setting_is_ignored_and_the_keys_decide(deepseek_env):
     deepseek_env.setenv("DEEPSEEK_API_KEY", "ds-key")
-    deepseek_env.setenv("CODEAGENT_PROVIDER", "openai")
+    deepseek_env.setenv("CODEAGENT_PROVIDER", "mistral")  # a brand name, not one of the accepted values
     assert config.chosen_provider() is None and config.active_provider() == "deepseek"
+
+
+# --- An OpenAI-compatible provider: a different client, not the Anthropic one on a different base_url ------------------------
+
+@pytest.fixture
+def openai_env(env):
+    for name in ("OPENAI_API_KEY", "OPENAI_BASE_URL", "CODEAGENT_PROVIDER"):
+        env.delenv(name, raising=False)
+    return env
+
+
+def test_an_openai_compatible_key_and_url_alone_select_it(openai_env):
+    from seedagent.providers.openai_compat import OpenAICompatClient
+    openai_env.setenv("OPENAI_API_KEY", "oa-key")
+    openai_env.setenv("OPENAI_BASE_URL", "https://api.mistral.ai/v1")
+    openai_env.setenv("ANTHROPIC_MODEL", "mistral-small-latest")
+    assert config.uses_openai_compat() and not config.uses_anthropic_api() and config.active_provider() == "openai"
+    client = config._get_client()
+    assert isinstance(client, OpenAICompatClient)
+    assert "api.mistral.ai" in config.provider_label() and "OPENAI_API_KEY" in config.key_location()
+    assert "api.mistral.ai" in errors.connection_summary() and config.get_model() == "mistral-small-latest"
+
+
+def test_the_key_alone_does_nothing_without_a_base_url(openai_env):
+    openai_env.setenv("OPENAI_API_KEY", "oa-key")
+    assert not config.uses_openai_compat() and config.active_provider() is None
+
+
+def test_other_services_keep_their_priority_over_an_openai_compatible_key(openai_env):
+    openai_env.setenv("OPENAI_API_KEY", "oa-key")
+    openai_env.setenv("OPENAI_BASE_URL", "https://api.mistral.ai/v1")
+    openai_env.setenv("ANTHROPIC_API_KEY", "anthropic-key")
+    assert config.active_provider() == "anthropic" and not config.uses_openai_compat()
+    config.clear()
+    openai_env.delenv("ANTHROPIC_API_KEY")
+    openai_env.setenv("DEEPSEEK_API_KEY", "ds-key")
+    assert config.active_provider() == "deepseek" and not config.uses_openai_compat()
+
+
+def test_the_provider_setting_chooses_openai_compat_over_the_others(openai_env):
+    openai_env.setenv("OPENAI_API_KEY", "oa-key")
+    openai_env.setenv("OPENAI_BASE_URL", "https://api.mistral.ai/v1")
+    openai_env.setenv("ANTHROPIC_API_KEY", "anthropic-key")
+    openai_env.setenv("DEEPSEEK_API_KEY", "ds-key")
+    openai_env.setenv("CODEAGENT_PROVIDER", "openai")
+    openai_env.setenv("ANTHROPIC_MODEL", "mistral-small-latest")
+    assert config.active_provider() == "openai" and config.current_api_key() == "oa-key"
+
+
+def test_a_key_given_to_configure_wins_over_an_openai_compatible_key(openai_env):
+    openai_env.setenv("OPENAI_API_KEY", "oa-key")
+    openai_env.setenv("OPENAI_BASE_URL", "https://api.mistral.ai/v1")
+    config.configure(api_key="typed-key")
+    assert config.active_provider() == "anthropic" and config.current_api_key() == "typed-key"
+
+
+def test_a_missing_model_setting_is_a_clear_error(openai_env):
+    openai_env.setenv("OPENAI_API_KEY", "oa-key")
+    openai_env.setenv("OPENAI_BASE_URL", "https://api.mistral.ai/v1")
+    with pytest.raises(config.SettingError, match="ANTHROPIC_MODEL"):
+        config.get_model()
+
+
+def test_openai_compat_gets_no_web_search_tool_and_no_cache_control(openai_env):
+    from seedagent import loop, state
+    state.tool_names = None
+    openai_env.setenv("OPENAI_API_KEY", "oa-key")
+    openai_env.setenv("OPENAI_BASE_URL", "https://api.mistral.ai/v1")
+    openai_env.setenv("ANTHROPIC_MODEL", "mistral-small-latest")
+    assert all(t["name"] != "web_search" for t in loop.active_tools()) and loop.caching_options() == {}

@@ -15,6 +15,7 @@ from .config import (
     model_sees_images,
     thinking_options,
     uses_deepseek,
+    uses_openai_compat,
 )
 from .context import (
     clear_old_tool_results,
@@ -51,8 +52,9 @@ def check_stop() -> None:
 
 
 def caching_options() -> dict:
-    """cache_control on the request: the growing prefix is cached, so each loop step re-reads it cheaply. DeepSeek caches by itself."""
-    if uses_deepseek():
+    """cache_control on the request: the growing prefix is cached, so each loop step re-reads it cheaply. DeepSeek caches by
+    itself; an OpenAI-compatible provider has no equivalent of this Anthropic-specific request option at all."""
+    if uses_deepseek() or uses_openai_compat():
         return {}
     ttl = get_cache_ttl()
     return {"cache_control": {"type": "ephemeral", **({"ttl": ttl} if ttl != "5m" else {})}}
@@ -70,9 +72,10 @@ def active_tools() -> list[dict]:
     """The tool definitions sent to Claude: all of them, or the subset the front end enabled. DeepSeek's API
     refuses Anthropic's *server-side* web_search ({'type': 'web_search_...'}), so that one is left out there;
     ours, an ordinary tool with an input_schema (schemas.TOOLS_DEEPSEEK_WEB_SEARCH), is a normal tool and
-    stays."""
+    stays. An OpenAI-compatible provider also cannot take that server-side tool, and has no replacement for
+    it of ours yet, so it loses web_search entirely."""
     tools = TOOLS if state.tool_names is None else [t for t in TOOLS if t["name"] in state.tool_names]
-    if uses_deepseek():
+    if uses_deepseek() or uses_openai_compat():
         tools = [t for t in tools if not (t["name"] == "web_search" and "input_schema" not in t)]
     if not model_sees_images():
         # No tool that returns an image, and read_pdf without its visual mode: the model cannot look at pages.

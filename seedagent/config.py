@@ -87,10 +87,11 @@ def clear() -> None:
 
 
 def chosen_provider() -> str | None:
-    """CODEAGENT_PROVIDER: "deepseek" or "claude" (Anthropic's API or Foundry); "anthropic" is accepted as "claude". None when it is
-    unset or holds anything else, and the keys decide."""
+    """CODEAGENT_PROVIDER: "deepseek", "openai" (any OpenAI-compatible provider, see uses_openai_compat()) or
+    "claude" (Anthropic's API or Foundry); "anthropic" is accepted as "claude". None when it is unset or holds
+    anything else, and the keys decide."""
     value = (os.environ.get("CODEAGENT_PROVIDER") or "").strip().lower()
-    return {"deepseek": "deepseek", "claude": "claude", "anthropic": "claude"}.get(value)
+    return {"deepseek": "deepseek", "claude": "claude", "anthropic": "claude", "openai": "openai"}.get(value)
 
 
 def _deepseek_key() -> str | None:
@@ -101,7 +102,7 @@ def _deepseek_key() -> str | None:
     if not key or _overrides.get("api_key"):
         return None
     chosen = chosen_provider()
-    if chosen == "claude":
+    if chosen in ("claude", "openai"):
         return None
     if chosen == "deepseek":
         return key
@@ -110,14 +111,41 @@ def _deepseek_key() -> str | None:
     return key
 
 
+def openai_compat_base_url() -> str | None:
+    """OPENAI_BASE_URL, e.g. https://api.mistral.ai/v1 or https://api.scaleway.ai/v1 -- the server an
+    OpenAI-compatible provider is reached at (see seedagent.providers.openai_compat)."""
+    return (os.environ.get("OPENAI_BASE_URL") or "").strip() or None
+
+
+def _openai_compat_key() -> str | None:
+    """OPENAI_API_KEY, when an OpenAI-compatible provider is the service in use: CODEAGENT_PROVIDER=openai, or
+    no other service is set up (no key given to configure(), no DeepSeek, Foundry or Anthropic key: those
+    keep their priority). Needs OPENAI_BASE_URL too: there is no default server to point it at.
+    CODEAGENT_PROVIDER=claude or =deepseek never uses it, whatever else is set."""
+    key = os.environ.get("OPENAI_API_KEY") or None
+    if not key or not openai_compat_base_url() or _overrides.get("api_key"):
+        return None
+    chosen = chosen_provider()
+    if chosen in ("claude", "deepseek"):
+        return None
+    if chosen == "openai":
+        return key
+    if (os.environ.get("DEEPSEEK_API_KEY") or os.environ.get("ANTHROPIC_FOUNDRY_ENDPOINT")
+            or os.environ.get("ANTHROPIC_API_KEY")):
+        return None
+    return key
+
+
 def current_api_key() -> str | None:
-    """The API key in use: the one given to configure(), else DEEPSEEK_API_KEY (when DeepSeek is in use), else ANTHROPIC_API_KEY."""
-    return _overrides.get("api_key") or _deepseek_key() or os.environ.get("ANTHROPIC_API_KEY") or None
+    """The API key in use: the one given to configure(), else DEEPSEEK_API_KEY or OPENAI_API_KEY (when that
+    service is in use), else ANTHROPIC_API_KEY."""
+    return _overrides.get("api_key") or _deepseek_key() or _openai_compat_key() or os.environ.get("ANTHROPIC_API_KEY") or None
 
 
 def uses_anthropic_api() -> bool:
     """A service reached with an API key through the Anthropic client: Anthropic's own API (a key given to configure(), or
-    ANTHROPIC_API_KEY when no Foundry endpoint is set) or DeepSeek's (see uses_deepseek()).
+    ANTHROPIC_API_KEY when no Foundry endpoint is set) or DeepSeek's (see uses_deepseek()). An OpenAI-compatible
+    provider (uses_openai_compat()) is reached through a different client and is never included here.
 
     A Foundry setup from the environment stays on Foundry, even with an ANTHROPIC_API_KEY set for other tools.
     """
@@ -135,6 +163,14 @@ def uses_deepseek() -> bool:
     return uses_anthropic_api() and "deepseek.com" in (os.environ.get("ANTHROPIC_BASE_URL") or "").lower()
 
 
+def uses_openai_compat() -> bool:
+    """A model served through an OpenAI-compatible chat-completions API instead of Anthropic's own wire format
+    (Mistral, Scaleway, and others -- see seedagent.providers.openai_compat): OPENAI_API_KEY and OPENAI_BASE_URL
+    both set, and in use. Like DeepSeek, it does not take Anthropic's server-side web_search tool, cache_control
+    or PDF `document` blocks (see active_tools, the loop and read_pdf)."""
+    return _openai_compat_key() is not None
+
+
 # Models that do not take images, measured: DeepSeek's v4-pro answers "unsupported image" (8 input tokens) where deepseek-flash reads
 # the page. AGENT_VISION=on|off overrides this list for a model that is not in it (or that has changed).
 NO_IMAGE_MODELS = ("deepseek-v4-pro",)  # matched as a prefix on purpose: a dated or suffixed id of the same model is the same model
@@ -149,9 +185,11 @@ def model_sees_images() -> bool:
 
 
 def active_provider() -> str | None:
-    """"anthropic", "deepseek", "foundry", or None when none is set up."""
+    """"anthropic", "deepseek", "openai", "foundry", or None when none is set up."""
     if uses_deepseek():
         return "deepseek"
+    if uses_openai_compat():
+        return "openai"
     if uses_anthropic_api():
         return "anthropic"
     return "foundry" if os.environ.get("ANTHROPIC_FOUNDRY_ENDPOINT") else None
@@ -161,8 +199,12 @@ _PROVIDER_LABELS = {"anthropic": "Claude", "foundry": "Claude", "deepseek": "Dee
 
 
 def provider_label() -> str:
-    """Name shown in the CLI for the model in use, taken from active_provider() (which follows CODEAGENT_PROVIDER and the keys)."""
+    """Name shown in the CLI for the model in use, taken from active_provider() (which follows CODEAGENT_PROVIDER and the keys).
+    For an OpenAI-compatible provider there is no one name (Mistral, Scaleway, ...): the host of OPENAI_BASE_URL is shown instead."""
     provider = active_provider()
+    if provider == "openai":
+        from urllib.parse import urlparse
+        return urlparse(openai_compat_base_url() or "").hostname or "an OpenAI-compatible API"
     return _PROVIDER_LABELS.get(provider) or (provider.title() if provider else "Claude")
 
 
@@ -170,7 +212,11 @@ def key_location() -> str:
     """Where the key in use comes from, for messages: "the API key saved in Settings" or the variable."""
     if _overrides.get("api_key"):
         return "the API key saved in Settings"
-    return "the API key (DEEPSEEK_API_KEY)" if _deepseek_key() else "the API key (ANTHROPIC_API_KEY)"
+    if _deepseek_key():
+        return "the API key (DEEPSEEK_API_KEY)"
+    if _openai_compat_key():
+        return "the API key (OPENAI_API_KEY)"
+    return "the API key (ANTHROPIC_API_KEY)"
 
 
 def model_setting() -> str:
@@ -183,12 +229,17 @@ def make_anthropic_client(api_key: str, **options) -> Anthropic:
 
 
 def _client_key() -> tuple:
+    if uses_openai_compat():
+        return ("openai", _openai_compat_key(), openai_compat_base_url())
     if uses_anthropic_api():
         return ("anthropic", current_api_key(), bool(_deepseek_key()))
     return ("foundry", os.environ.get("ANTHROPIC_FOUNDRY_ENDPOINT"), os.environ.get("ANTHROPIC_FOUNDRY_API_KEY"))
 
 
 def _build_client() -> Anthropic:
+    if uses_openai_compat():
+        from .providers.openai_compat import OpenAICompatClient
+        return OpenAICompatClient(api_key=_openai_compat_key(), base_url=openai_compat_base_url())
     if uses_anthropic_api():
         return make_anthropic_client(current_api_key(), **({"base_url": DEEPSEEK_BASE_URL} if _deepseek_key() else {}))
     api_key = os.environ.get("ANTHROPIC_FOUNDRY_API_KEY")
@@ -232,6 +283,12 @@ _get_client.cache_clear = _clients.clear  # callers that want a fresh client (te
 # On Foundry this is your *deployment name*; on Anthropic's API, a model ID (configure(), else ANTHROPIC_MODEL).
 # Read when needed, never copied at import: configure() can change it while the program runs.
 def get_model() -> str:
+    if uses_openai_compat():
+        model = _overrides.get("model") or os.environ.get("ANTHROPIC_MODEL")
+        if not model:
+            raise SettingError("ANTHROPIC_MODEL must be set to a model ID when OPENAI_BASE_URL is configured: "
+                               "there is no one default across different OpenAI-compatible providers.")
+        return model
     if uses_anthropic_api():
         return _overrides.get("model") or os.environ.get("ANTHROPIC_MODEL") or (DEEPSEEK_MODEL if _deepseek_key() else DEFAULT_MODEL)
     return os.environ.get("ANTHROPIC_FOUNDRY_DEPLOYMENT") or DEFAULT_MODEL

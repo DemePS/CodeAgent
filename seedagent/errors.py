@@ -8,7 +8,17 @@ import re
 import anthropic
 import httpx
 
-from .config import SettingError, current_api_key, get_model, key_location, model_setting, uses_anthropic_api, uses_deepseek
+from .config import (
+    SettingError,
+    current_api_key,
+    get_model,
+    key_location,
+    model_setting,
+    openai_compat_base_url,
+    uses_anthropic_api,
+    uses_deepseek,
+    uses_openai_compat,
+)
 
 _KEY_PATTERN = re.compile(r"sk-ant-[A-Za-z0-9_\-]{6,}")
 
@@ -24,6 +34,8 @@ def redact(text: str) -> str:
 def endpoint() -> str:
     if uses_deepseek():
         return "the DeepSeek API"
+    if uses_openai_compat():
+        return f"the OpenAI-compatible API at {openai_compat_base_url()}"
     if uses_anthropic_api():
         return "the Anthropic API"
     return os.environ.get("ANTHROPIC_FOUNDRY_ENDPOINT") or "(ANTHROPIC_FOUNDRY_ENDPOINT is not set)"
@@ -31,7 +43,7 @@ def endpoint() -> str:
 
 def connection_summary() -> str:
     """Which deployment, where, and how the agent signs in -- shown at startup."""
-    if uses_anthropic_api():
+    if uses_anthropic_api() or uses_openai_compat():
         return f"model {get_model()} on {endpoint()}, API key"
     auth = "API key" if os.environ.get("ANTHROPIC_FOUNDRY_API_KEY") else "Microsoft sign-in (Azure AD)"
     return f"deployment {get_model()} at {endpoint()}, {auth}"
